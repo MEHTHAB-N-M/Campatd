@@ -1,5 +1,5 @@
 from rest_framework import serializers
-from attendance.models import AttendanceSession, StudentAttendance, FacultyAttendance
+from attendance.models import AttendanceSession, StudentAttendance, FacultyAttendance, AttendanceAlert
 from students.models import Student
 
 
@@ -28,6 +28,11 @@ class StudentAttendanceSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = ["marked_at", "marked_by"]
 
+    def validate_status(self, value):
+        if value not in ["PRESENT", "ABSENT"]:
+            raise serializers.ValidationError("Attendance status must be either 'PRESENT' or 'ABSENT'.")
+        return value
+
 
 class AttendanceSessionSerializer(serializers.ModelSerializer):
     subject_name = serializers.CharField(source="subject.name", read_only=True)
@@ -49,6 +54,8 @@ class AttendanceSessionSerializer(serializers.ModelSerializer):
             "semester_name",
             "faculty",
             "faculty_name",
+            "timetable_entry",
+            "class_section",
             "date",
             "start_time",
             "end_time",
@@ -61,6 +68,29 @@ class AttendanceSessionSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = ["id", "faculty", "created_at"]
 
+    def validate_date(self, value):
+        from django.utils import timezone
+        if value > timezone.now().date():
+            raise serializers.ValidationError("Cannot create attendance sessions for future dates.")
+        return value
+
+    def validate(self, attrs):
+        tt_entry = attrs.get("timetable_entry")
+        target_date = attrs.get("date")
+        if tt_entry and target_date:
+            # 1. Day of week match (1=Monday ... 7=Sunday)
+            if target_date.isoweekday() != tt_entry.day_of_week:
+                raise serializers.ValidationError({
+                    "timetable_entry": f"Period is scheduled for {tt_entry.get_day_of_week_display()}, not {target_date.strftime('%A')}."
+                })
+            # 2. Subject match
+            subject = attrs.get("subject")
+            if subject and tt_entry.subject_id != subject.id:
+                raise serializers.ValidationError({
+                    "timetable_entry": "Period subject does not match the session subject."
+                })
+        return attrs
+
 
 class AttendanceSessionDetailSerializer(AttendanceSessionSerializer):
     student_attendances = StudentAttendanceSerializer(many=True, read_only=True)
@@ -72,8 +102,11 @@ class AttendanceSessionDetailSerializer(AttendanceSessionSerializer):
 class BulkMarkAttendanceItemSerializer(serializers.Serializer):
     student_id = serializers.UUIDField()
     status = serializers.ChoiceField(
-        choices=StudentAttendance.AttendanceStatus.choices,
-        default=StudentAttendance.AttendanceStatus.PRESENT,
+        choices=["PRESENT", "ABSENT"],
+        default="PRESENT",
+        error_messages={
+            "invalid_choice": "Attendance status must be either 'PRESENT' or 'ABSENT'."
+        }
     )
     remarks = serializers.CharField(required=False, allow_blank=True, default="")
 
@@ -114,8 +147,37 @@ class FacultyAttendanceSerializer(serializers.ModelSerializer):
 
 
 class FacultyPunchSerializer(serializers.Serializer):
-    remarks = serializers.CharField(required=False, allow_blank=True, default="")
     punch_source = serializers.ChoiceField(
         choices=FacultyAttendance.PunchSource.choices,
         default=FacultyAttendance.PunchSource.WEB_PORTAL,
     )
+    remarks = serializers.CharField(required=False, allow_blank=True, default="")
+
+
+class AttendanceAlertSerializer(serializers.ModelSerializer):
+    student_name = serializers.CharField(source="student.user.get_full_name", read_only=True)
+    student_roll = serializers.CharField(source="student.roll_number", read_only=True)
+    subject_code = serializers.CharField(source="subject.code", read_only=True)
+    subject_name = serializers.CharField(source="subject.name", read_only=True)
+
+    class Meta:
+        model = AttendanceAlert
+        fields = [
+            "id",
+            "student",
+            "student_name",
+            "student_roll",
+            "subject",
+            "subject_code",
+            "subject_name",
+            "title",
+            "message",
+            "attendance_percentage",
+            "conducted_hours",
+            "attended_hours",
+            "classes_needed_to_recover",
+            "is_read",
+            "created_at",
+        ]
+        read_only_fields = ["id", "created_at"]
+

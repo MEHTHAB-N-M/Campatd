@@ -15,6 +15,9 @@ SECRET_KEY = os.environ.get(
 )
 
 DEBUG = os.environ.get('DEBUG', 'True').lower() in ('true', '1', 'yes')
+DEMO_MODE = os.environ.get('DEMO_MODE', str(DEBUG)).lower() in ('true', '1', 'yes')
+FUTURE_MODULES_ENABLED = os.environ.get('FUTURE_MODULES_ENABLED', 'False').lower() in ('true', '1', 'yes')
+
 
 ALLOWED_HOSTS = os.environ.get('ALLOWED_HOSTS', 'localhost,127.0.0.1,0.0.0.0').split(',')
 
@@ -33,7 +36,7 @@ INSTALLED_APPS = [
     'rest_framework_simplejwt.token_blacklist',
     'drf_spectacular',
 
-    # Internal apps
+    # Core In-Scope Internal Apps
     'common.apps.CommonConfig',
     'colleges.apps.CollegesConfig',
     'accounts.apps.AccountsConfig',
@@ -41,18 +44,7 @@ INSTALLED_APPS = [
     'faculty.apps.FacultyConfig',
     'academics.apps.AcademicsConfig',
     'students.apps.StudentsConfig',
-    'exams.apps.ExamsConfig',
-    'assignments.apps.AssignmentsConfig',
     'attendance.apps.AttendanceConfig',
-    'fees.apps.FeesConfig',
-    'communication.apps.CommunicationConfig',
-    'leave.apps.LeaveConfig',
-    'printshop.apps.PrintshopConfig',
-    'library.apps.LibraryConfig',
-    'cameras.apps.CamerasConfig',
-    'tracking.apps.TrackingConfig',
-    'analytics.apps.AnalyticsConfig',
-    'facilities.apps.FacilitiesConfig',
 ]
 
 MIDDLEWARE = [
@@ -176,6 +168,15 @@ REST_FRAMEWORK = {
     'DEFAULT_PAGINATION_CLASS': 'rest_framework.pagination.PageNumberPagination',
     'PAGE_SIZE': 20,
     'EXCEPTION_HANDLER': 'common.exceptions.custom_exception_handler',
+    'DEFAULT_THROTTLE_CLASSES': [
+        'rest_framework.throttling.AnonRateThrottle',
+        'rest_framework.throttling.UserRateThrottle',
+    ],
+    'DEFAULT_THROTTLE_RATES': {
+        'anon': '120/minute',
+        'user': '1000/minute',
+        'login': '15/minute',
+    },
 }
 
 # SimpleJWT

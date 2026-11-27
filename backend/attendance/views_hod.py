@@ -7,6 +7,7 @@ from academics.models import ClassSection, Subject
 from academics.scoping import resolve_class_section
 from students.models import Student
 from attendance.models import AttendanceSession, StudentAttendance
+from attendance.risk_engine import calculate_student_overall_attendance
 
 class HODAttendanceClassesView(views.APIView):
     """
@@ -49,15 +50,13 @@ class HODAttendanceClassesView(views.APIView):
             student_pcts = []
 
             for stu in students:
-                sessions = AttendanceSession.objects.filter(semester__batch=stu.batch) if stu.batch else AttendanceSession.objects.none()
-                tot = sessions.count()
-                pres = StudentAttendance.objects.filter(student=stu, session__in=sessions, status__in=['PRESENT', 'LATE']).count()
-                pct = (pres / tot * 100) if tot > 0 else 80.0
+                risk_data = calculate_student_overall_attendance(stu, generate_alerts=False)
+                pct = risk_data['overall_percentage']
                 student_pcts.append(pct)
-                if pct < 75.0:
+                if risk_data['is_defaulter']:
                     below_75_count += 1
 
-            overall_avg = round(sum(student_pcts) / len(student_pcts), 1) if student_pcts else 82.0
+            overall_avg = round(sum(student_pcts) / len(student_pcts), 1) if student_pcts else 100.0
 
             results.append({
                 'class_id': str(cs.id),
@@ -108,7 +107,7 @@ class HODAttendanceClassSubjectsView(views.APIView):
 
             tot = StudentAttendance.objects.filter(session__in=sessions).count()
             pres = StudentAttendance.objects.filter(session__in=sessions, status__in=['PRESENT', 'LATE']).count()
-            pct = round((pres / tot * 100), 1) if tot > 0 else 85.0
+            pct = round((pres / tot * 100), 1) if tot > 0 else 100.0
 
             # Find assigned faculty name
             first_session = sessions.select_related('faculty__user').first()

@@ -56,6 +56,10 @@ class StudentViewSet(viewsets.ModelViewSet):
 
         acting_role = get_acting_role(self.request)
 
+        # Super Admin has NO routine student data access
+        if acting_role == 'SUPER_ADMIN':
+            return Student.objects.none()
+
         qs = Student.objects.filter(is_deleted=False).select_related(
             'user', 'department', 'course', 'batch', 'current_semester', 'mentor__user', 'college'
         )
@@ -74,7 +78,15 @@ class StudentViewSet(viewsets.ModelViewSet):
             return qs.filter(user=user)
 
         if acting_role == 'PARENT':
-            return qs.filter(guardian_relations__guardian__user=user)
+            # Scoped strictly to verified, active linked wards. Unlinked/unverified returns 404!
+            from students.models import ParentWardLink
+            verified_ward_ids = ParentWardLink.objects.filter(
+                parent=user,
+                college=user.college,
+                is_verified=True,
+                is_active=True
+            ).values_list('student_id', flat=True)
+            return qs.filter(id__in=verified_ward_ids)
 
         if acting_role == 'MENTOR':
             # Scoped strictly to mentor's assigned cohort

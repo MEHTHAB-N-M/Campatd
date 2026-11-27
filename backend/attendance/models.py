@@ -25,6 +25,20 @@ class AttendanceSession(TenantModel):
         on_delete=models.CASCADE,
         related_name="conducted_sessions",
     )
+    timetable_entry = models.ForeignKey(
+        "academics.TimetableEntry",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="attendance_sessions",
+    )
+    class_section = models.ForeignKey(
+        "academics.ClassSection",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="attendance_sessions",
+    )
     date = models.DateField()
     start_time = models.TimeField()
     end_time = models.TimeField()
@@ -37,6 +51,13 @@ class AttendanceSession(TenantModel):
 
     class Meta:
         ordering = ["-date", "-start_time"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["timetable_entry", "date"],
+                condition=models.Q(timetable_entry__isnull=False, is_deleted=False),
+                name="unique_timetable_entry_date_session"
+            )
+        ]
 
     def __str__(self):
         return f"{self.subject.code} - {self.date} ({self.start_time.strftime('%H:%M')})"
@@ -153,3 +174,40 @@ class FacultyAttendance(TenantModel):
 
     def __str__(self):
         return f"{self.faculty.faculty_number} - {self.date} ({self.status})"
+
+
+class AttendanceAlert(TenantModel):
+    """
+    In-app attendance alert generated when a student's attendance drops below 75%.
+    Visible to the Student, Parent, assigned Faculty, and HOD.
+    """
+    class AlertType(models.TextChoices):
+        SHORTAGE_WARNING = "SHORTAGE_WARNING", "Attendance Below 75% Risk Warning"
+        CRITICAL_SHORTAGE = "CRITICAL_SHORTAGE", "Critical Shortage Below 65%"
+
+    student = models.ForeignKey(
+        "students.Student",
+        on_delete=models.CASCADE,
+        related_name="attendance_alerts"
+    )
+    subject = models.ForeignKey(
+        "academics.Subject",
+        on_delete=models.CASCADE,
+        related_name="attendance_alerts",
+        null=True,
+        blank=True
+    )
+    title = models.CharField(max_length=200)
+    message = models.TextField()
+    attendance_percentage = models.FloatField()
+    conducted_hours = models.FloatField(default=0.0)
+    attended_hours = models.FloatField(default=0.0)
+    classes_needed_to_recover = models.PositiveIntegerField(default=0)
+    is_read = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        return f"Alert: {self.student.roll_number} - {self.attendance_percentage}% ({self.title})"

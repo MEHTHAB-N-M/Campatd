@@ -5,7 +5,6 @@ from .views import (
     FacultyClassesView,
     FacultyClassRiskRadarView,
     FacultyClassAttendanceView,
-    FindAbsentStudentView,
 )
 
 router = DefaultRouter()
@@ -15,5 +14,4 @@ urlpatterns = [
     path('classes/', FacultyClassesView.as_view(), name='faculty-classes'),
     path('classes/<str:pk>/risk-radar/', FacultyClassRiskRadarView.as_view(), name='faculty-class-risk-radar'),
     path('classes/<str:pk>/attendance/', FacultyClassAttendanceView.as_view(), name='faculty-class-attendance'),
-    path('periods/<str:period_id>/absent/<str:student_id>/find/', FindAbsentStudentView.as_view(), name='faculty-find-absent'),
 ] + router.urls

@@ -76,28 +76,23 @@ interface AuthContextType {
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
-export function getRoleHome(role: string): string {
+export function getRoleHome(role: string, modules?: ModuleItem[]): string {
+  if (modules && modules.length > 0) {
+    return modules[0].href;
+  }
   switch (role) {
-    case "LIBRARY_FACULTY":
-      return "/dashboard/library";
+    case "SUPER_ADMIN":
+      return "/dashboard/colleges";
+    case "PRINCIPAL":
+      return "/dashboard";
     case "HOD":
-      return "/dashboard/analytics";
-    case "MENTOR":
-      return "/dashboard/mentorship";
-    case "CLASS_INCHARGE":
+      return "/dashboard/attendance";
     case "FACULTY":
-    case "LAB_FACULTY":
-      return "/dashboard/academics";
-    case "ACCOUNTANT":
-      return "/dashboard/finance";
-    case "PRINT_STAFF":
-      return "/dashboard/printshop";
-    case "SECURITY":
-      return "/dashboard/cameras";
+      return "/dashboard/attendance";
     case "PARENT":
-      return "/dashboard/parent";
+      return "/dashboard/attendance";
     case "STUDENT":
-      return "/dashboard/academics";
+      return "/dashboard/attendance";
     default:
       return "/dashboard";
   }
@@ -129,7 +124,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     localStorage.setItem("campyteq_refresh_token", tokens.refresh);
     localStorage.setItem("campyteq_user", JSON.stringify(tokens.user));
     setUser(tokens.user);
-    const home = getRoleHome(tokens.user.active_role || tokens.user.role);
+    const home = getRoleHome(tokens.user.active_role || tokens.user.role, tokens.user.modules);
     window.location.href = home;
   };
 
@@ -183,7 +178,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       };
       setUser(updatedUser);
       localStorage.setItem("campyteq_user", JSON.stringify(updatedUser));
-      const targetHome = getRoleHome(newRole);
+      const targetHome = getRoleHome(newRole, res.modules || user.modules);
       window.location.href = targetHome;
     } catch (err: any) {
       console.error("switch-role failed:", err);

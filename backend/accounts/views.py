@@ -1,6 +1,7 @@
 from rest_framework import viewsets, permissions, status, views
 from rest_framework.decorators import action
 from rest_framework.response import Response
+from rest_framework.throttling import AnonRateThrottle
 from rest_framework_simplejwt.views import TokenObtainPairView
 from rest_framework_simplejwt.tokens import RefreshToken
 from django.core.exceptions import PermissionDenied
@@ -17,8 +18,13 @@ from .serializers import (
     AuditLogSerializer,
 )
 
+class LoginRateThrottle(AnonRateThrottle):
+    scope = 'login'
+    rate = '15/minute'
+
 class CustomTokenObtainPairView(TokenObtainPairView):
     serializer_class = CustomTokenObtainPairSerializer
+    throttle_classes = [LoginRateThrottle]
 
 
 class UserProfileView(views.APIView):
@@ -91,7 +97,9 @@ class SwitchRoleView(views.APIView):
         ip = request.META.get('HTTP_X_FORWARDED_FOR', request.META.get('REMOTE_ADDR', ''))
         if ip and ',' in ip:
             ip = ip.split(',')[0].strip()
-        valid_ip = ip if ('.' in ip and ':' not in ip) else None
+        if ip and '.' in ip and ':' in ip:
+            ip = ip.split(':')[0].strip()
+        valid_ip = ip or None
 
         AuditLog.objects.create(
             user=user,
@@ -281,6 +289,11 @@ class AuditLogViewSet(viewsets.ReadOnlyModelViewSet):
 
     def get_queryset(self):
         user = self.request.user
-        if user.role == 'SUPER_ADMIN' or (user.role == 'PRINCIPAL' and not user.college_id):
+        if not user or not user.is_authenticated:
+            return AuditLog.objects.none()
+        acting_role = get_acting_role(self.request)
+        if acting_role == 'SUPER_ADMIN':
             return AuditLog.objects.all().select_related('user', 'college')
-        return AuditLog.objects.filter(college=user.college).select_related('user', 'college')
+        if acting_role == 'PRINCIPAL' and user.college_id:
+            return AuditLog.objects.filter(college_id=user.college_id).select_related('user', 'college')
+        return AuditLog.objects.none()

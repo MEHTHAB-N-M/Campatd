@@ -6,6 +6,7 @@ from .views import (
     UserModulesView,
     ChangePasswordView,
     SwitchRoleView,
+    AuditLogViewSet,
 )
 
 urlpatterns = [
@@ -16,4 +17,6 @@ urlpatterns = [
     path('modules/', UserModulesView.as_view(), name='user_modules_alias'),
     path('change-password/', ChangePasswordView.as_view(), name='change_password'),
     path('switch-role/', SwitchRoleView.as_view(), name='switch_role'),
+    path('audit-logs/', AuditLogViewSet.as_view({'get': 'list'}), name='audit_log_list'),
+    path('audit-logs/<uuid:pk>/', AuditLogViewSet.as_view({'get': 'retrieve'}), name='audit_log_detail'),
 ]

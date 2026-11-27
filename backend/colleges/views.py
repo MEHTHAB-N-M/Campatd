@@ -1,24 +1,27 @@
 from rest_framework import viewsets, permissions, status
 from rest_framework.decorators import action
 from rest_framework.response import Response
-from common.permissions import IsPrincipal, IsTenantMember
+from django.utils import timezone
+from accounts.models import AuditLog
+from common.permissions import IsSuperAdmin, IsAdminOrPrincipal, IsTenantMember, get_acting_role
 from .models import College
 from .serializers import CollegeSerializer, CollegeDetailSerializer
 
 class CollegeViewSet(viewsets.ModelViewSet):
     """
     CRUD for institutional Colleges.
-    Principals can create or list colleges.
-    Regular tenant users can access their current college profile.
+    - SUPER_ADMIN: Can create, delete, and list all colleges.
+    - PRINCIPAL: Can view and manage their own college profile.
+    - Regular tenant users: Can view their current college profile.
     """
     queryset = College.objects.filter(is_deleted=False)
     serializer_class = CollegeSerializer
 
     def get_permissions(self):
         if self.action in ['create', 'destroy']:
-            return [IsPrincipal()]
+            return [IsSuperAdmin()]
         if self.action in ['update', 'partial_update']:
-            return [permissions.IsAuthenticated()]
+            return [IsAdminOrPrincipal(), IsTenantMember()]
         return [permissions.IsAuthenticated()]
 
     def get_serializer_class(self):
@@ -30,11 +33,38 @@ class CollegeViewSet(viewsets.ModelViewSet):
         user = self.request.user
         if not user or not user.is_authenticated:
             return College.objects.none()
-        if user.role in ['SUPER_ADMIN', 'PRINCIPAL']:
+        acting_role = get_acting_role(self.request)
+        if acting_role == 'SUPER_ADMIN':
             return College.objects.filter(is_deleted=False)
         if user.college_id:
             return College.objects.filter(id=user.college_id, is_deleted=False)
         return College.objects.none()
+
+    def perform_destroy(self, instance):
+        """
+        Soft-deletes a college tenant to preserve immutable AuditLog records.
+        Records an immutable audit entry for compliance.
+        """
+        user = self.request.user
+        college_name = instance.name
+        college_code = instance.code
+        college_id = str(instance.id)
+
+        instance.status = 'INACTIVE'
+        instance.is_deleted = True
+        instance.deleted_at = timezone.now()
+        instance.save(update_fields=['status', 'is_deleted', 'deleted_at'])
+
+        AuditLog.objects.create(
+            college=instance,
+            user=user if user and user.is_authenticated else None,
+            acting_role=get_acting_role(self.request) or 'SUPER_ADMIN',
+            action="COLLEGE_DELETED",
+            resource_type="College",
+            resource_id=college_id,
+            old_values={"name": college_name, "code": college_code, "status": "ACTIVE"},
+            new_values={"status": "INACTIVE", "is_deleted": True},
+        )
 
     @action(detail=False, methods=['get'])
     def current(self, request):

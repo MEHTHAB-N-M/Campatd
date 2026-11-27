@@ -249,8 +249,16 @@ class TimetableEntryViewSet(viewsets.ModelViewSet):
             qs = qs.filter(batch_id=batch_id)
 
         day = self.request.query_params.get('day_of_week')
-        if day:
+        if day and str(day).lower() != 'all':
             qs = qs.filter(day_of_week=day)
+
+        faculty_id = self.request.query_params.get('faculty_id')
+        if faculty_id:
+            qs = qs.filter(faculty_id=faculty_id)
+
+        subject_id = self.request.query_params.get('subject_id')
+        if subject_id:
+            qs = qs.filter(subject_id=subject_id)
 
         if acting_role == 'STUDENT':
             student_profile = getattr(user, 'student_profile', None)
@@ -279,8 +287,13 @@ class TimetableEntryViewSet(viewsets.ModelViewSet):
 
         if acting_role == 'HOD':
             faculty_profile = getattr(user, 'faculty_profile', None)
-            if faculty_profile and faculty_profile.department:
-                return qs.filter(course__department=faculty_profile.department)
+            dept = faculty_profile.department if faculty_profile else None
+            if not dept:
+                dept = getattr(user, 'headed_departments', None)
+                if dept and hasattr(dept, 'first'):
+                    dept = dept.first()
+            if dept:
+                return qs.filter(course__department=dept)
 
         return qs
 
@@ -288,16 +301,117 @@ class TimetableEntryViewSet(viewsets.ModelViewSet):
         user = self.request.user
         acting_role = get_acting_role(self.request)
         course = serializer.validated_data.get('course')
+        batch = serializer.validated_data.get('batch')
+        subject = serializer.validated_data.get('subject')
+
+        if not course:
+            if subject and hasattr(subject, 'course'):
+                course = subject.course
+            elif batch and hasattr(batch, 'course'):
+                course = batch.course
 
         if acting_role == 'HOD':
             faculty_profile = getattr(user, 'faculty_profile', None)
-            if not faculty_profile or not course or course.department_id != faculty_profile.department_id:
+            dept = faculty_profile.department if faculty_profile else None
+            if not dept:
+                dept = getattr(user, 'headed_departments', None)
+                if dept and hasattr(dept, 'first'):
+                    dept = dept.first()
+
+            if not dept or not course or course.department_id != dept.id:
                 raise PermissionDenied("HOD can only author timetable entries for courses in their department.")
-            serializer.save(college=user.college)
+            instance = serializer.save(college=user.college, course=course)
         elif acting_role == 'PRINCIPAL':
-            serializer.save(college=user.college)
+            instance = serializer.save(college=user.college, course=course)
         else:
             raise PermissionDenied("You do not have permission to author the timetable.")
+
+        AuditLog.objects.create(
+            college=user.college,
+            user=user,
+            acting_role=acting_role,
+            action="TIMETABLE_ENTRY_CREATED",
+            resource_type="TimetableEntry",
+            resource_id=str(instance.id),
+            new_values={
+                "subject": instance.subject.code if instance.subject else "",
+                "faculty": instance.faculty.user.get_full_name() if instance.faculty else "",
+                "day_of_week": instance.day_of_week,
+                "room": instance.room,
+            }
+        )
+
+    def perform_update(self, serializer):
+        user = self.request.user
+        acting_role = get_acting_role(self.request)
+        instance = serializer.instance
+        course = serializer.validated_data.get('course') or instance.course
+
+        if acting_role == 'HOD':
+            faculty_profile = getattr(user, 'faculty_profile', None)
+            dept = faculty_profile.department if faculty_profile else None
+            if not dept:
+                dept = getattr(user, 'headed_departments', None)
+                if dept and hasattr(dept, 'first'):
+                    dept = dept.first()
+            if not dept or course.department_id != dept.id:
+                raise PermissionDenied("HOD can only modify timetable entries for courses in their department.")
+            updated_instance = serializer.save()
+        elif acting_role == 'PRINCIPAL':
+            updated_instance = serializer.save()
+        else:
+            raise PermissionDenied("You do not have permission to modify timetable entries.")
+
+        AuditLog.objects.create(
+            college=user.college,
+            user=user,
+            acting_role=acting_role,
+            action="TIMETABLE_ENTRY_UPDATED",
+            resource_type="TimetableEntry",
+            resource_id=str(updated_instance.id),
+            new_values={
+                "subject": updated_instance.subject.code if updated_instance.subject else "",
+                "faculty": updated_instance.faculty.user.get_full_name() if updated_instance.faculty else "",
+                "day_of_week": updated_instance.day_of_week,
+                "room": updated_instance.room,
+            }
+        )
+
+    def perform_destroy(self, instance):
+        user = self.request.user
+        acting_role = get_acting_role(self.request)
+
+        if acting_role == 'HOD':
+            faculty_profile = getattr(user, 'faculty_profile', None)
+            dept = faculty_profile.department if faculty_profile else None
+            if not dept:
+                dept = getattr(user, 'headed_departments', None)
+                if dept and hasattr(dept, 'first'):
+                    dept = dept.first()
+            if not dept or instance.course.department_id != dept.id:
+                raise PermissionDenied("HOD can only delete timetable entries for courses in their department.")
+        elif acting_role != 'PRINCIPAL':
+            raise PermissionDenied("You do not have permission to delete timetable entries.")
+
+        inst_id = str(instance.id)
+        college = instance.college
+        old_info = {
+            "subject": instance.subject.code if instance.subject else "",
+            "faculty": instance.faculty.user.get_full_name() if instance.faculty else "",
+            "day_of_week": instance.day_of_week,
+            "room": instance.room,
+        }
+        instance.delete()
+
+        AuditLog.objects.create(
+            college=college,
+            user=user,
+            acting_role=acting_role,
+            action="TIMETABLE_ENTRY_DELETED",
+            resource_type="TimetableEntry",
+            resource_id=inst_id,
+            old_values=old_info,
+        )
 
     @action(detail=False, methods=['get'])
     def today(self, request):
@@ -362,8 +476,12 @@ class SubjectAssignmentViewSet(viewsets.ModelViewSet):
             faculty_profile = getattr(user, 'faculty_profile', None)
             if faculty_profile and faculty_profile.department:
                 return qs.filter(department=faculty_profile.department)
+            return SubjectAssignment.objects.none()
 
-        return qs
+        if acting_role == 'PRINCIPAL':
+            return qs
+
+        return SubjectAssignment.objects.none()
 
     def perform_create(self, serializer):
         user = self.request.user

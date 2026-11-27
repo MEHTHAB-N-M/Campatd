@@ -2,7 +2,7 @@ from django.core.exceptions import PermissionDenied
 from django.db import models
 from django.utils import timezone
 from common.permissions import get_acting_role
-from academics.models import ClassSection, ClassIncharge, SubjectAssignment, FacultySubject, Batch
+from academics.models import ClassSection, ClassIncharge, SubjectAssignment, Batch
 from faculty.models import Faculty
 
 def resolve_class_section(class_or_id, college=None):
@@ -53,8 +53,9 @@ def risk_queryset(user, class_section, request=None):
 
     # 1. HOD scope check
     if acting_role == 'HOD':
-        if faculty_profile.department_id == cs.department_id:
+        if faculty_profile and (faculty_profile.department_id == cs.department_id or (cs.department and cs.department.hod_id == faculty_profile.id)):
             return ("class", None)
+        raise PermissionDenied("HODs can only access classes within their department.")
 
     # 2. Check if user is active CLASS_INCHARGE of this class section
     if acting_role == 'CLASS_INCHARGE':
@@ -74,7 +75,7 @@ def risk_queryset(user, class_section, request=None):
         if is_incharge:
             return ("class", None)
 
-    # 3. Check if user teaches subjects in this class section
+    # 3. Check if user teaches subjects in this class section via active SubjectAssignment
     taught_subject_ids = list(SubjectAssignment.objects.filter(
         faculty=faculty_profile,
         class_section=cs,
@@ -83,16 +84,27 @@ def risk_queryset(user, class_section, request=None):
         models.Q(end_date__isnull=True) | models.Q(end_date__gte=timezone.now().date())
     ).values_list('subject_id', flat=True))
 
-    # Also check legacy/direct FacultySubject assignments for this batch
-    if cs.batch:
-        fs_ids = list(FacultySubject.objects.filter(
-            faculty=faculty_profile,
-            batch=cs.batch
-        ).values_list('subject_id', flat=True))
-        taught_subject_ids = list(set(taught_subject_ids + fs_ids))
-
     if taught_subject_ids:
         return ("subject", taught_subject_ids)
 
     # 4. If neither running nor teaching this class: denied!
     raise PermissionDenied("You neither run nor teach this class.")
+
+
+def is_faculty_assigned(faculty, subject, class_section, check_date=None):
+    """
+    Single canonical helper: checks if a faculty member has an active,
+    unexpired SubjectAssignment for a given subject and class section on check_date.
+    Instant revocation: if is_active=False or end_date < check_date, returns False immediately.
+    """
+    if not faculty or not subject or not class_section:
+        return False
+    target_date = check_date or timezone.now().date()
+    return SubjectAssignment.objects.filter(
+        faculty=faculty,
+        subject=subject,
+        class_section=class_section,
+        is_active=True
+    ).filter(
+        models.Q(end_date__isnull=True) | models.Q(end_date__gte=target_date)
+    ).exists()

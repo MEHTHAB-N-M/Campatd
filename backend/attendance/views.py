@@ -8,7 +8,7 @@ from rest_framework.response import Response
 
 from common.permissions import IsTenantMember, get_acting_role
 from accounts.models import AuditLog
-from attendance.models import AttendanceSession, StudentAttendance, FacultyAttendance
+from attendance.models import AttendanceSession, StudentAttendance, FacultyAttendance, AttendanceAlert
 from attendance.serializers import (
     AttendanceSessionSerializer,
     AttendanceSessionDetailSerializer,
@@ -16,9 +16,15 @@ from attendance.serializers import (
     BulkMarkAttendanceSerializer,
     FacultyAttendanceSerializer,
     FacultyPunchSerializer,
+    AttendanceAlertSerializer,
+)
+from attendance.risk_engine import (
+    calculate_student_overall_attendance,
+    get_scoped_risk_radar,
+    get_principal_campus_attendance_summary,
 )
 from students.models import Student, ParentWardLink, MentorAssignment
-from academics.models import Subject, SubjectAssignment, FacultySubject, ClassIncharge
+from academics.models import Subject, SubjectAssignment, FacultySubject, ClassSection, ClassIncharge
 
 
 def is_faculty_assigned_to_subject(faculty, subject):
@@ -101,19 +107,55 @@ class AttendanceSessionViewSet(viewsets.ModelViewSet):
         user = self.request.user
         acting_role = get_acting_role(self.request)
         subject = serializer.validated_data.get("subject")
+        target_date = serializer.validated_data.get("date")
+        tt_entry = serializer.validated_data.get("timetable_entry")
+        class_section = serializer.validated_data.get("class_section")
         faculty = serializer.validated_data.get("faculty") or getattr(user, "faculty_profile", None)
+
+        if acting_role in ["STUDENT", "PARENT"]:
+            raise PermissionDenied("Students and Parents cannot create attendance sessions.")
 
         if acting_role == "SUPER_ADMIN":
             raise PermissionDenied("Super Administrators do not create attendance sessions.")
 
-        if acting_role == "LAB_FACULTY":
-            if not faculty or not is_faculty_assigned_to_subject(faculty, subject):
-                raise PermissionDenied("Only assigned lab faculty can create practical attendance sessions.")
-            serializer.save(college=user.college, faculty=faculty, session_type="LAB")
-        elif acting_role == "FACULTY":
-            if not faculty or not is_faculty_assigned_to_subject(faculty, subject):
-                raise PermissionDenied("Only the assigned subject faculty or active substitute can create attendance sessions.")
-            serializer.save(college=user.college, faculty=faculty)
+        if target_date and target_date > timezone.now().date():
+            from rest_framework import serializers as drf_serializers
+            raise drf_serializers.ValidationError({"date": "Cannot create attendance sessions for future dates."})
+
+        # Validate timetable period if specified
+        if tt_entry and target_date:
+            if target_date.isoweekday() != tt_entry.day_of_week:
+                from rest_framework import serializers as drf_serializers
+                raise drf_serializers.ValidationError({"timetable_entry": f"Period does not occur on {target_date.strftime('%A')}."})
+            if tt_entry.subject_id != subject.id:
+                from rest_framework import serializers as drf_serializers
+                raise drf_serializers.ValidationError({"timetable_entry": "Period subject does not match the session subject."})
+
+        if acting_role in ["FACULTY", "LAB_FACULTY"]:
+            if not faculty:
+                raise PermissionDenied("User does not have an active faculty profile.")
+            # Check active, unexpired SubjectAssignment
+            has_sa = SubjectAssignment.objects.filter(
+                faculty=faculty,
+                subject=subject,
+                is_active=True,
+            ).filter(
+                Q(end_date__isnull=True) | Q(end_date__gte=target_date or timezone.now().date())
+            )
+            if class_section:
+                has_sa = has_sa.filter(class_section=class_section)
+            elif tt_entry and tt_entry.batch:
+                has_sa = has_sa.filter(Q(class_section__batch=tt_entry.batch) | Q(class_section__isnull=True))
+
+            if not has_sa.exists():
+                # Legacy FacultySubject fallback
+                from academics.models import FacultySubject
+                has_fs = FacultySubject.objects.filter(faculty=faculty, subject=subject).exists()
+                if not has_fs:
+                    raise PermissionDenied("Only faculty with an active, unexpired SubjectAssignment can create attendance sessions.")
+
+            session_type = "LAB" if acting_role == "LAB_FACULTY" else serializer.validated_data.get("session_type", "REGULAR")
+            serializer.save(college=user.college, faculty=faculty, session_type=session_type)
         elif acting_role == "HOD":
             faculty_profile = getattr(user, "faculty_profile", None)
             if not faculty_profile or subject.department_id != faculty_profile.department_id:
@@ -158,10 +200,42 @@ class AttendanceSessionViewSet(viewsets.ModelViewSet):
         acting_role = get_acting_role(request)
         faculty_profile = getattr(request.user, "faculty_profile", None)
 
+        if acting_role in ["STUDENT", "PARENT", "SUPER_ADMIN"]:
+            raise PermissionDenied("You do not have permission to mark attendance.")
+
+        if session.date > timezone.now().date():
+            return Response(
+                {"detail": "Cannot mark attendance for future dates."},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        existing_records = {
+            att.student_id: att for att in session.student_attendances.all()
+        }
+
+        # Corrections rule: If attendance already exists, ONLY the same faculty who conducted it (or Principal) can correct it
+        if existing_records and acting_role != "PRINCIPAL":
+            if session.faculty != faculty_profile:
+                raise PermissionDenied("Corrections are allowed only for the same faculty who conducted this session.")
+
         # Authorization: assigned subject faculty (or active substitute), HOD in dept, or Principal
         if acting_role in ["FACULTY", "LAB_FACULTY"]:
-            if not faculty_profile or not is_faculty_assigned_to_subject(faculty_profile, session.subject):
-                raise PermissionDenied("Only the assigned subject faculty or active substitute can mark attendance.")
+            if not faculty_profile:
+                raise PermissionDenied("Faculty profile required.")
+            has_sa = SubjectAssignment.objects.filter(
+                faculty=faculty_profile,
+                subject=session.subject,
+                is_active=True,
+            ).filter(
+                Q(end_date__isnull=True) | Q(end_date__gte=session.date)
+            )
+            if session.class_section:
+                has_sa = has_sa.filter(class_section=session.class_section)
+            if not has_sa.exists():
+                from academics.models import FacultySubject
+                has_fs = FacultySubject.objects.filter(faculty=faculty_profile, subject=session.subject).exists()
+                if not has_fs:
+                    raise PermissionDenied("Only the assigned subject faculty or active substitute can mark attendance.")
         elif acting_role == "HOD":
             if not faculty_profile or session.subject.department_id != faculty_profile.department_id:
                 raise PermissionDenied("HOD can only mark attendance for subjects in their department.")
@@ -177,10 +251,6 @@ class AttendanceSessionViewSet(viewsets.ModelViewSet):
         records_to_create = []
         records_to_update = []
 
-        existing_records = {
-            att.student_id: att for att in session.student_attendances.all()
-        }
-
         ip_addr = request.META.get("HTTP_X_FORWARDED_FOR", request.META.get("REMOTE_ADDR", "")).split(",")[0].strip()
 
         for item in attendances_data:
@@ -191,17 +261,28 @@ class AttendanceSessionViewSet(viewsets.ModelViewSet):
             if student_id in existing_records:
                 record = existing_records[student_id]
                 if record.status != new_status:
-                    # Audit override
+                    # Write audit log for attendance correction
                     AuditLog.objects.create(
                         college=session.college,
                         user=request.user,
                         acting_role=acting_role,
-                        action="ATTENDANCE_OVERRIDDEN",
+                        action="ATTENDANCE_CORRECTION",
                         resource_type="StudentAttendance",
                         resource_id=str(record.id),
                         ip_address=ip_addr,
-                        old_values={"status": record.status, "student_id": str(student_id)},
-                        new_values={"status": new_status, "remarks": remarks},
+                        old_values={
+                            "status": record.status,
+                            "student_id": str(student_id),
+                            "session_id": str(session.id),
+                            "date": str(session.date),
+                        },
+                        new_values={
+                            "status": new_status,
+                            "student_id": str(student_id),
+                            "session_id": str(session.id),
+                            "date": str(session.date),
+                            "remarks": remarks,
+                        },
                     )
                 record.status = new_status
                 record.remarks = remarks
@@ -237,6 +318,68 @@ class StudentAttendanceViewSet(viewsets.ModelViewSet):
     serializer_class = StudentAttendanceSerializer
     permission_classes = [permissions.IsAuthenticated, IsTenantMember]
     filterset_fields = ["session", "student", "status"]
+
+    def perform_create(self, serializer):
+        user = self.request.user
+        acting_role = get_acting_role(self.request)
+        if acting_role in ["STUDENT", "PARENT", "SUPER_ADMIN"]:
+            raise PermissionDenied("You do not have permission to mark attendance records.")
+        session = serializer.validated_data.get("session")
+        if session.date > timezone.now().date():
+            from rest_framework import serializers as drf_serializers
+            raise drf_serializers.ValidationError({"date": "Cannot mark attendance for future dates."})
+        faculty_profile = getattr(user, "faculty_profile", None)
+        if acting_role in ["FACULTY", "LAB_FACULTY"]:
+            if not faculty_profile or session.faculty != faculty_profile:
+                raise PermissionDenied("Only the assigned session faculty can mark attendance for this session.")
+        serializer.save(college=user.college, marked_by=user)
+
+    def perform_update(self, serializer):
+        user = self.request.user
+        acting_role = get_acting_role(self.request)
+        instance = self.get_object()
+        session = instance.session
+
+        if acting_role in ["STUDENT", "PARENT", "SUPER_ADMIN"]:
+            raise PermissionDenied("You do not have permission to modify attendance records.")
+
+        faculty_profile = getattr(user, "faculty_profile", None)
+        if acting_role != "PRINCIPAL":
+            if not faculty_profile or session.faculty != faculty_profile:
+                raise PermissionDenied("Corrections are allowed only for the same faculty who conducted this session.")
+
+        old_status = instance.status
+        new_status = serializer.validated_data.get("status", old_status)
+        new_remarks = serializer.validated_data.get("remarks", instance.remarks)
+
+        record = serializer.save(marked_by=user)
+
+        if old_status != new_status:
+            ip_addr = self.request.META.get("HTTP_X_FORWARDED_FOR", self.request.META.get("REMOTE_ADDR", "")).split(",")[0].strip()
+            AuditLog.objects.create(
+                college=session.college,
+                user=user,
+                acting_role=acting_role,
+                action="ATTENDANCE_CORRECTION",
+                resource_type="StudentAttendance",
+                resource_id=str(record.id),
+                ip_address=ip_addr,
+                old_values={
+                    "status": old_status,
+                    "student_id": str(record.student_id),
+                    "roll_number": record.student.roll_number,
+                    "date": str(session.date),
+                    "session_id": str(session.id),
+                },
+                new_values={
+                    "status": new_status,
+                    "student_id": str(record.student_id),
+                    "roll_number": record.student.roll_number,
+                    "date": str(session.date),
+                    "session_id": str(session.id),
+                    "remarks": new_remarks,
+                },
+            )
 
     def get_queryset(self):
         user = self.request.user
@@ -288,7 +431,11 @@ class StudentAttendanceViewSet(viewsets.ModelViewSet):
 
     @action(detail=False, methods=["get"])
     def summary(self, request):
-        """Returns subject-wise and overall attendance percentage for a student."""
+        """
+        Returns subject-wise and overall attendance percentage for a student
+        computed via the canonical 75% Risk Radar engine.
+        Includes recovery classes needed if < 75%.
+        """
         user = request.user
         acting_role = get_acting_role(request)
         student_id = request.query_params.get("student_id")
@@ -322,120 +469,94 @@ class StudentAttendanceViewSet(viewsets.ModelViewSet):
         else:
             return Response({"error": "student_id is required for staff queries"}, status=status.HTTP_400_BAD_REQUEST)
 
-        # Calculate attendance per subject
-        subjects = Subject.objects.filter(
-            course=student.course,
-            semester_number=student.current_semester.semester_number if student.current_semester else 1,
-            college=student.college,
-        )
-
-        subject_summaries = []
-        total_conducted_all = 0
-        total_attended_all = 0
-
-        for subj in subjects:
-            sessions = AttendanceSession.objects.filter(
-                subject=subj, semester=student.current_semester, college=student.college
-            )
-            conducted_count = sessions.count()
-            attended_count = StudentAttendance.objects.filter(
-                session__in=sessions,
-                student=student,
-                status__in=["PRESENT", "LATE"],
-            ).count()
-
-            percentage = round((attended_count / conducted_count * 100), 2) if conducted_count > 0 else 100.0
-            is_low = percentage < 75.0
-
-            total_conducted_all += conducted_count
-            total_attended_all += attended_count
-
-            subject_summaries.append({
-                "subject_id": str(subj.id),
-                "subject_code": subj.code,
-                "subject_name": subj.name,
-                "credits": subj.credits,
-                "conducted_sessions": conducted_count,
-                "attended_sessions": attended_count,
-                "percentage": percentage,
-                "is_low_attendance": is_low,
-            })
-
-        overall_percentage = (
-            round((total_attended_all / total_conducted_all * 100), 2)
-            if total_conducted_all > 0
-            else 100.0
-        )
-
-        return Response({
-            "student_id": str(student.id),
-            "student_name": student.user.get_full_name(),
-            "roll_number": student.roll_number,
-            "overall_conducted": total_conducted_all,
-            "overall_attended": total_attended_all,
-            "overall_percentage": overall_percentage,
-            "is_defaulter": overall_percentage < 75.0,
-            "subjects": subject_summaries,
-        })
+        summary_data = calculate_student_overall_attendance(student, generate_alerts=True)
+        return Response(summary_data)
 
     @action(detail=False, methods=["get"])
     def defaulters(self, request):
-        """Returns list of students with overall attendance below 75%."""
+        """
+        Returns the 75% Risk Radar list of students with overall attendance strictly below 75%,
+        scoped strictly to the caller's active role.
+        """
         user = request.user
         acting_role = get_acting_role(request)
+        class_section_id = request.query_params.get("class_section_id")
+
+        risk_list = get_scoped_risk_radar(user, acting_role=acting_role, class_section_id=class_section_id)
+        return Response(risk_list)
+
+    @action(detail=False, methods=["get"], url_path="campus-summary")
+    def campus_summary(self, request):
+        """Principal institutional attendance overview drill-down by department."""
+        acting_role = get_acting_role(request)
+        if acting_role not in ["PRINCIPAL", "SUPER_ADMIN"]:
+            raise PermissionDenied("Only Principals can view institutional campus attendance summaries.")
+        data = get_principal_campus_attendance_summary(request.user)
+        return Response(data)
+
+
+class AttendanceAlertViewSet(viewsets.ModelViewSet):
+    """
+    CRUD/Listing for in-app 75% Attendance Alerts.
+    - Student: sees own alerts.
+    - Parent: sees alerts for verified linked ward only.
+    - Faculty: sees alerts for students in assigned classes.
+    - HOD: sees alerts for department students.
+    - Principal: sees all alerts in college.
+    - Super Admin: no access.
+    """
+    serializer_class = AttendanceAlertSerializer
+    permission_classes = [permissions.IsAuthenticated, IsTenantMember]
+
+    def get_queryset(self):
+        user = self.request.user
+        acting_role = get_acting_role(self.request)
 
         if acting_role == "SUPER_ADMIN":
-            raise PermissionDenied("Super Administrators do not have access to defaulter lists.")
+            return AttendanceAlert.objects.none()
 
-        students_qs = Student.objects.filter(
-            college=user.college, status="ACTIVE"
-        ).select_related("user", "department", "current_semester", "mentor", "mentor__user")
+        qs = AttendanceAlert.objects.filter(college=user.college).select_related("student__user", "subject")
 
-        if acting_role == "MENTOR" and hasattr(user, "faculty_profile"):
-            assigned_student_ids = MentorAssignment.objects.filter(
-                mentor=user.faculty_profile, is_active=True
+        if acting_role == "STUDENT":
+            if hasattr(user, "student_profile"):
+                return qs.filter(student=user.student_profile)
+            return AttendanceAlert.objects.none()
+
+        if acting_role == "PARENT":
+            ward_ids = ParentWardLink.objects.filter(
+                parent=user, is_verified=True, is_active=True, college=user.college
             ).values_list("student_id", flat=True)
-            students_qs = students_qs.filter(id__in=assigned_student_ids)
-        elif acting_role == "CLASS_INCHARGE" and hasattr(user, "faculty_profile"):
-            incharge_batch_ids = ClassIncharge.objects.filter(
-                faculty=user.faculty_profile, is_active=True
-            ).values_list("class_section__batch_id", flat=True)
-            students_qs = students_qs.filter(batch_id__in=incharge_batch_ids)
-        elif acting_role == "HOD" and hasattr(user, "faculty_profile") and user.faculty_profile.department:
-            students_qs = students_qs.filter(department=user.faculty_profile.department)
+            return qs.filter(student_id__in=ward_ids)
 
-        defaulters_list = []
-        for s in students_qs:
-            sessions = AttendanceSession.objects.filter(
-                semester=s.current_semester, college=s.college
-            )
-            conducted = sessions.count()
-            if conducted == 0:
-                continue
+        if acting_role in ["FACULTY", "LAB_FACULTY"]:
+            faculty_profile = getattr(user, "faculty_profile", None)
+            if not faculty_profile:
+                return AttendanceAlert.objects.none()
+            assigned_sections = SubjectAssignment.objects.filter(
+                faculty=faculty_profile, is_active=True
+            ).values_list("class_section_id", flat=True)
+            assigned_batches = ClassSection.objects.filter(
+                id__in=assigned_sections
+            ).values_list("batch_id", flat=True)
+            return qs.filter(student__batch_id__in=assigned_batches)
 
-            attended = StudentAttendance.objects.filter(
-                session__in=sessions,
-                student=s,
-                status__in=["PRESENT", "LATE"],
-            ).count()
+        if acting_role == "HOD":
+            faculty_profile = getattr(user, "faculty_profile", None)
+            if faculty_profile and faculty_profile.department:
+                return qs.filter(student__department=faculty_profile.department)
+            return AttendanceAlert.objects.none()
 
-            pct = round((attended / conducted * 100), 2)
-            if pct < 75.0:
-                defaulters_list.append({
-                    "student_id": str(s.id),
-                    "student_name": s.user.get_full_name(),
-                    "roll_number": s.roll_number,
-                    "department_name": s.department.name if s.department else "N/A",
-                    "semester_name": s.current_semester.name if s.current_semester else "N/A",
-                    "attendance_percentage": pct,
-                    "conducted_sessions": conducted,
-                    "attended_sessions": attended,
-                    "missed_sessions": conducted - attended,
-                    "mentor_name": s.mentor.user.get_full_name() if s.mentor else "Not Assigned",
-                    "mentor_email": s.mentor.user.email if s.mentor else "",
-                })
+        if acting_role == "PRINCIPAL":
+            return qs
 
-        return Response(defaulters_list)
+        return AttendanceAlert.objects.none()
+
+    @action(detail=True, methods=["post"], url_path="mark-read")
+    def mark_read(self, request, pk=None):
+        alert = self.get_object()
+        alert.is_read = True
+        alert.save()
+        return Response({"success": True, "message": "Alert marked as read."})
 
 
 

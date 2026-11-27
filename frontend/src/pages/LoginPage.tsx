@@ -10,17 +10,12 @@ import { useAuth } from "@/lib/auth";
 import { apiRequest } from "@/lib/api";
 
 const DEMO_ACCOUNTS = [
-  { role: "Super Admin", email: "superadmin@campyteq.io", note: "Global Platform Operator & Cross-College Admin", color: "border-purple-500/40 text-purple-300" },
-  { role: "Principal", email: "principal@apex.edu", note: "Apex Tech Executive Dashboard, Approvals & Oversight", color: "border-indigo-500/40 text-indigo-300" },
-  { role: "HOD (CS)", email: "hod.cs@apex.edu", note: "Department Roster, Attendance Oversight & Facility Approvals", color: "border-cyan-500/40 text-cyan-300" },
-  { role: "Faculty", email: "faculty.priya@apex.edu", note: "Class Teaching, Attendance Marking (Class Incharge & Mentor)", color: "border-emerald-500/40 text-emerald-300" },
-  { role: "Lab Faculty", email: "labfaculty.vikram@apex.edu", note: "Assigned Lab Batches, Lab Attendance & Practical Marks", color: "border-teal-500/40 text-teal-300" },
-  { role: "Accountant", email: "accountant.raman@apex.edu", note: "Fees, Invoices, Fee Waivers & Receipts", color: "border-yellow-500/40 text-yellow-300" },
-  { role: "Library Faculty", email: "librarystaff.anita@apex.edu", note: "Dedicated Library Resource & Room Booking Approvals", color: "border-rose-500/40 text-rose-300" },
-  { role: "Print Staff", email: "printstaff.dev@apex.edu", note: "Print Queue Processing, Fulfillment & Pickup", color: "border-pink-500/40 text-pink-300" },
-  { role: "Campus Security", email: "security.chief@apex.edu", note: "Live Perimeter Camera Feeds & Gate Control", color: "border-blue-500/40 text-blue-300" },
-  { role: "Student", email: "student.rahul@apex.edu", note: "Academic Hub, Timetable, Self Attendance & Marks", color: "border-amber-500/40 text-amber-300" },
-  { role: "Parent", email: "parent.sharma@apex.edu", note: "Scoped Ward Portal: Ward Attendance, Marks & Fees", color: "border-orange-500/40 text-orange-300" },
+  { role: "Super Admin", email: "superadmin@campyteq.io", note: "Global Platform Operator & College Provisioning", color: "border-purple-500/40 text-purple-300" },
+  { role: "Principal", email: "principal@apex.edu", note: "Apex Tech Campus Summary & College Audit Log", color: "border-indigo-500/40 text-indigo-300" },
+  { role: "HOD (CS)", email: "hod.cs@apex.edu", note: "Department Roster, Subject Assignments & Risk List", color: "border-cyan-500/40 text-cyan-300" },
+  { role: "Faculty", email: "faculty.priya@apex.edu", note: "Assigned Periods, Mark Attendance & Class Risk List", color: "border-emerald-500/40 text-emerald-300" },
+  { role: "Student", email: "student.rahul@apex.edu", note: "Self Timetable, Attendance % & 75% Risk Radar", color: "border-amber-500/40 text-amber-300" },
+  { role: "Parent", email: "parent.sharma@apex.edu", note: "Scoped Ward Portal: Ward Attendance & Risk Alerts", color: "border-orange-500/40 text-orange-300" },
 ];
 
 export default function LoginPage() {

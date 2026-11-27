@@ -16,7 +16,7 @@ urlpatterns = [
     path('api/docs/', SpectacularSwaggerView.as_view(url_name='schema'), name='swagger-ui'),
     path('api/redoc/', SpectacularRedocView.as_view(url_name='schema'), name='redoc'),
 
-    # API v1 Modules
+    # Core In-Scope API v1 Modules (Attendance + 75% Risk Radar Foundation)
     path('api/v1/auth/', include('accounts.urls_auth')),
     path('api/v1/accounts/', include('accounts.urls_auth')),
     path('api/v1/users/', include('accounts.urls_users')),
@@ -25,23 +25,12 @@ urlpatterns = [
     path('api/v1/academics/', include('academics.urls')),
     path('api/v1/faculty/', include('faculty.urls')),
     path('api/v1/students/', include('students.urls')),
-    path('api/v1/exams/', include('exams.urls')),
-    path('api/v1/assignments/', include('assignments.urls')),
     path('api/v1/attendance/', include('attendance.urls')),
-    path('api/v1/fees/', include('fees.urls')),
-    path('api/v1/communication/', include('communication.urls')),
-    path('api/v1/leave/', include('leave.urls')),
-    path('api/v1/printshop/', include('printshop.urls')),
-    path('api/v1/library/', include('library.urls')),
-    path('api/v1/cameras/', include('cameras.urls')),
-    path('api/v1/tracking/', include('tracking.urls')),
-    path('api/v1/analytics/', include('analytics.urls')),
-    path('api/v1/facilities/', include('facilities.urls')),
     path('api/v1/hod/', include('attendance.urls_hod')),
     path('api/v1/student/', include('attendance.urls_student')),
     path('api/v1/parent/', include('students.urls_parent')),
-    path('api/v1/mentor/', include('students.urls_mentor')),
 ]
+
 
 if settings.DEBUG:
     urlpatterns += static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)

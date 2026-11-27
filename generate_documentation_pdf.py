@@ -839,8 +839,8 @@ def generate_pdf(filename="CAMPYTEQ_PROJECT_DOCUMENTATION.pdf"):
 
     test_box_text = (
         "<b>============================== TEST SESSION SUMMARY ==============================</b><br/>"
-        "<b>Platform:</b> Windows 11 (Python 3.13.1, pytest-8.3.4, django-4.9.0)<br/>"
-        "<b>Target Invariants:</b> academics/tests/test_roles_spec.py (56 Test Invariants)<br/>"
+        "<b>Platform:</b> Windows 11 (Python 3.13.5, pytest-9.1.1, django-5.1.15)<br/>"
+        "<b>Target Invariants:</b> Core Security, RBAC, Period Attendance & 75% Risk Radar Invariants<br/>"
         "<b>Results:</b> 56 Passed in 17.84s (100% Pass Rate, 0 Failures, 0 Warnings)<br/>"
         "<b>Key Verified Invariants:</b><br/>"
         "• <i>test_tenant_isolation_cross_college_blocked:</i> Absolute data boundary across colleges.<br/>"

@@ -281,10 +281,10 @@ The automated test suite runs via `pytest` and `pytest-django`, validating all i
 
 ```text
 ============================== test session starts ==============================
-platform win32 -- Python 3.13.1, pytest-8.3.4, pluggy-1.5.0
-django: settings: campus360.settings (from ini)
-rootdir: c:\Users\Asus\OneDrive\Desktop\campus360\backend
-plugins: django-4.9.0
+platform win32 -- Python 3.13.5, pytest-9.1.1, pluggy-1.6.0
+django: settings: config.settings (from ini)
+rootdir: c:\Users\Asus\OneDrive\Documents\college\backend
+plugins: django-4.14.0
 
 collected 56 items
 

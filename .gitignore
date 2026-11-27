@@ -43,6 +43,8 @@ backend/db.sqlite3
 !.env.production.example
 
 # IDE & OS files
+.vscode/
+*/.vscode/
 .DS_Store
 Thumbs.db
 *.swp

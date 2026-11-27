@@ -1,19 +1,21 @@
 from rest_framework import permissions
 from accounts.models import UserRole
 
+
 def get_acting_role(request):
     """
-    Resolves the single active role for the current request.
-    Sources checked:
-    1. JWT token claim ('active_role')
-    2. Header 'X-Active-Role'
-    3. User's last_active_role
-    4. Default active role precedence: HOD > CLASS_INCHARGE > MENTOR > FACULTY > base
+    Resolves and re-validates the single active role for the current request.
+    Enforces specification rules:
+    - Permissions come only from request.user.active_role (in JWT claim or header).
+    - Re-validated against the live UserRole row on EVERY request.
+    - Never the union of roles.
+    - Instant revocation: Deactivating a UserRole takes effect immediately on the next request.
     """
     if not request or not hasattr(request, 'user') or not request.user or not request.user.is_authenticated:
         return None
 
-    if hasattr(request, 'acting_role') and request.acting_role:
+    # Cached on request object within the same request lifecycle only
+    if hasattr(request, 'acting_role') and request.acting_role is not None:
         return request.acting_role
 
     role = None
@@ -35,48 +37,92 @@ def get_acting_role(request):
     if not role:
         role = request.user.last_active_role or request.user.get_default_active_role()
 
+    # Instant revocation check: re-validate against live UserRole row on every request
+    if role:
+        is_held = UserRole.objects.filter(
+            user=request.user,
+            role=role,
+            is_active=True
+        ).exists()
+        if not is_held:
+            # Role assignment revoked or inactive! Deny access in this role.
+            role = None
+
     request.acting_role = role
+    request.user.active_role = role
     return role
 
 
-class IsPrincipal(permissions.BasePermission):
-    """Allows access if acting role is Principal or Super Admin."""
+class IsSuperAdmin(permissions.BasePermission):
+    """Allows access strictly if acting role is Super Admin and actively held."""
     def has_permission(self, request, view):
         if not request.user or not request.user.is_authenticated:
             return False
         acting_role = get_acting_role(request)
-        if acting_role not in ['PRINCIPAL', 'SUPER_ADMIN']:
+        return acting_role == 'SUPER_ADMIN'
+
+
+class IsPrincipal(permissions.BasePermission):
+    """Allows access strictly if acting role is Principal and actively held."""
+    def has_permission(self, request, view):
+        if not request.user or not request.user.is_authenticated:
             return False
-        return UserRole.objects.filter(user=request.user, role=acting_role, is_active=True).exists()
+        acting_role = get_acting_role(request)
+        return acting_role == 'PRINCIPAL'
 
 
-IsSuperAdmin = IsPrincipal
-IsAdminOrPrincipal = IsPrincipal
+class IsAdminOrPrincipal(permissions.BasePermission):
+    """Allows access if acting role is either Super Admin or Principal."""
+    def has_permission(self, request, view):
+        if not request.user or not request.user.is_authenticated:
+            return False
+        acting_role = get_acting_role(request)
+        return acting_role in ['SUPER_ADMIN', 'PRINCIPAL']
 
 
 class IsAdminPrincipalOrHOD(permissions.BasePermission):
-    """Allows access if acting role is Principal, Super Admin, or HOD."""
+    """Allows access if acting role is Super Admin, Principal, or HOD."""
     def has_permission(self, request, view):
         if not request.user or not request.user.is_authenticated:
             return False
         acting_role = get_acting_role(request)
-        if acting_role not in ['PRINCIPAL', 'SUPER_ADMIN', 'HOD']:
-            return False
-        return UserRole.objects.filter(user=request.user, role=acting_role, is_active=True).exists()
+        return acting_role in ['SUPER_ADMIN', 'PRINCIPAL', 'HOD']
 
 
 class IsHOD(permissions.BasePermission):
-    """Allows access strictly if acting role is HOD and active."""
+    """Allows access strictly if acting role is HOD and actively held."""
     def has_permission(self, request, view):
         if not request.user or not request.user.is_authenticated:
             return False
         acting_role = get_acting_role(request)
-        if acting_role == 'SUPER_ADMIN':
-            return UserRole.objects.filter(user=request.user, role='SUPER_ADMIN', is_active=True).exists()
-        if acting_role != 'HOD':
+        return acting_role == 'HOD'
+
+
+class IsFaculty(permissions.BasePermission):
+    """Allows access strictly if acting role is Faculty and actively held."""
+    def has_permission(self, request, view):
+        if not request.user or not request.user.is_authenticated:
             return False
-        # Verify HOD is still active in UserRole
-        return UserRole.objects.filter(user=request.user, role='HOD', is_active=True).exists()
+        acting_role = get_acting_role(request)
+        return acting_role == 'FACULTY'
+
+
+class IsStudent(permissions.BasePermission):
+    """Allows access strictly if acting role is Student and actively held."""
+    def has_permission(self, request, view):
+        if not request.user or not request.user.is_authenticated:
+            return False
+        acting_role = get_acting_role(request)
+        return acting_role == 'STUDENT'
+
+
+class IsParent(permissions.BasePermission):
+    """Allows access strictly if acting role is Parent and actively held."""
+    def has_permission(self, request, view):
+        if not request.user or not request.user.is_authenticated:
+            return False
+        acting_role = get_acting_role(request)
+        return acting_role == 'PARENT'
 
 
 class IsLibraryFaculty(permissions.BasePermission):
@@ -85,17 +131,13 @@ class IsLibraryFaculty(permissions.BasePermission):
         if not request.user or not request.user.is_authenticated:
             return False
         acting_role = get_acting_role(request)
-        if acting_role == 'SUPER_ADMIN':
-            return UserRole.objects.filter(user=request.user, role='SUPER_ADMIN', is_active=True).exists()
-        if acting_role != 'LIBRARY_FACULTY':
-            return False
-        return UserRole.objects.filter(user=request.user, role='LIBRARY_FACULTY', is_active=True).exists()
+        return acting_role == 'LIBRARY_FACULTY'
 
 
 class IsTenantMember(permissions.BasePermission):
     """
     Enforces strict multi-tenant isolation:
-    1. Authenticated user must belong to an active college (unless Super Admin or global Principal).
+    1. Authenticated user must belong to an active college (unless Super Admin).
     2. Any accessed object with a `college` attribute must match user's college.
     """
     def has_permission(self, request, view):
@@ -104,16 +146,16 @@ class IsTenantMember(permissions.BasePermission):
         acting_role = get_acting_role(request)
         if acting_role == 'SUPER_ADMIN':
             return True
-        if acting_role == 'PRINCIPAL' and not request.user.college_id:
-            return True
         return bool(request.user.college and request.user.college.is_active)
 
     def has_object_permission(self, request, view, obj):
         acting_role = get_acting_role(request)
         if acting_role == 'SUPER_ADMIN':
             return True
-        if hasattr(obj, 'college'):
+        if hasattr(obj, 'college_id'):
             return obj.college_id == request.user.college_id
+        if hasattr(obj, 'college'):
+            return obj.college == request.user.college
         return True
 
 
@@ -130,21 +172,12 @@ class HasGranularPermission(permissions.BasePermission):
             return False
 
         acting_role = get_acting_role(request)
+        if not acting_role:
+            return False
 
         # Super Admin override
         if acting_role == 'SUPER_ADMIN':
-            return UserRole.objects.filter(user=request.user, role='SUPER_ADMIN', is_active=True).exists()
-
-        # Re-check that active role is still active in UserRole
-        is_active_held = UserRole.objects.filter(
-            user=request.user,
-            role=acting_role,
-            is_active=True
-        ).exists()
-
-        if not is_active_held:
-            # Assignment was revoked! Access denied immediately.
-            return False
+            return True
 
         required_perm = getattr(view, 'required_permission', None)
         if not required_perm:
@@ -168,7 +201,7 @@ class IsLinkedParent(permissions.BasePermission):
         acting_role = get_acting_role(request)
         if acting_role in ['PRINCIPAL', 'SUPER_ADMIN']:
             return True
-        return acting_role == 'PARENT' and UserRole.objects.filter(user=request.user, role='PARENT', is_active=True).exists()
+        return acting_role == 'PARENT'
 
     def has_object_permission(self, request, view, obj):
         from students.models import ParentWardLink

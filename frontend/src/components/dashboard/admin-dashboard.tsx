@@ -1,184 +1,84 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link } from "react-router-dom";
 import {
   Users,
   GraduationCap,
   CalendarCheck,
-  CreditCard,
-  Video,
   ShieldCheck,
   Building,
   Building2,
   ExternalLink,
-  ChevronDown,
   Layers,
-  Sparkles,
   CheckCircle,
-  Clock,
-  BookOpen,
-  Calendar,
   AlertTriangle,
-  ArrowUpRight,
   Plus,
-  UserPlus,
-  ShieldAlert,
-  Library,
-  Dumbbell,
-  FileSpreadsheet,
-  X,
-  Check,
+  ArrowRight,
+  TrendingUp,
+  BarChart3,
+  Trash2,
 } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { useAuth } from "@/lib/auth";
 import { apiRequest } from "@/lib/api";
 
-interface CollegeOption {
+interface CollegeItem {
   id: string;
   name: string;
   code: string;
+  domain?: string;
+  status: string;
+  principal_name?: string;
+  principal_email?: string;
+  total_students?: number;
+  total_faculty?: number;
+  total_departments?: number;
+}
+
+interface DepartmentSummary {
+  department_id: string;
+  department_name: string;
+  department_code: string;
+  total_students: number;
+  at_risk_count: number;
+  average_attendance_percentage: number;
+}
+
+interface CampusSummaryData {
+  college_name: string;
+  college_code: string;
+  total_students: number;
+  overall_attendance_percentage: number;
+  total_at_risk_count: number;
+  departments: DepartmentSummary[];
+}
+
+interface DefaulterStudent {
+  student_id: string;
+  student_name: string;
+  roll_number: string;
+  department_name: string;
+  attendance_percentage: number;
+  conducted_sessions: number;
+  attended_sessions: number;
+  missed_sessions: number;
+  classes_needed_to_recover: number;
 }
 
 export function AdminDashboard() {
   const { user } = useAuth();
-  const navigate = useNavigate();
+  const activeRole = user?.active_role || user?.role || "";
 
-  const isSuperAdmin = user?.role === "SUPER_ADMIN";
-  const isPrincipal = user?.role === "PRINCIPAL";
-  const isHOD = user?.role === "HOD" || user?.email?.toLowerCase().includes("hod");
+  const isSuperAdmin = activeRole === "SUPER_ADMIN";
+  const isPrincipal = activeRole === "PRINCIPAL";
+  const isHOD = activeRole === "HOD";
 
-  // Super Admin: College selection dropdown
-  const [colleges, setColleges] = useState<CollegeOption[]>([
-    { id: "36275eb6-af17-4bd7-898a-1ac72550e37e", name: "Apex Institute of Technology", code: "APEX-TECH" },
-    { id: "e84b72f7-5e2c-4fb3-81e6-1853039a086a", name: "Metropolitan College of Science", code: "METRO-SCI" },
-  ]);
-  const [selectedCollegeId, setSelectedCollegeId] = useState<string>("ALL");
-
-  // Principal: Department selection dropdown
-  const [departments, setDepartments] = useState([
-    { id: "all", name: "All Departments" },
-    { id: "cse", name: "Computer Science & Engineering" },
-    { id: "it", name: "Information Technology" },
-    { id: "ece", name: "Electronics & Communication" },
-    { id: "mech", name: "Mechanical Engineering" },
-    { id: "civil", name: "Civil Engineering" },
-  ]);
-  const [selectedDeptId, setSelectedDeptId] = useState<string>("all");
-
-  // Dynamic Metrics state
-  const [metricsData, setMetricsData] = useState({
-    total_students: "4,821",
-    total_faculty: "286",
-    total_principals: "2",
-    total_cameras: "14 / 14 Online",
-    attendance_rate: "85.1%",
-    fee_collection: "₹28.4L",
-  });
-
-  // Facility and Library Booking state (for Principal review & HOD visibility)
-  const [facilityBookings, setFacilityBookings] = useState([
-    {
-      id: "book-1",
-      facility: "Main Campus Seminar Hall A",
-      type: "SEMINAR_HALL",
-      requested_by: "Prof. Rajesh V (HOD CSE)",
-      department: "Computer Science",
-      date: "16 Oct 2026 (02:00 PM - 05:00 PM)",
-      purpose: "National AI Symposium & Technical Keynote",
-      status: "PENDING",
-    },
-    {
-      id: "book-2",
-      facility: "Olympic Green Sports Turf",
-      type: "TURF",
-      requested_by: "Prof. Priya Nair (Faculty)",
-      department: "Computer Science",
-      date: "17 Oct 2026 (04:00 PM - 06:30 PM)",
-      purpose: "Inter-department Friendly Football League",
-      status: "APPROVED",
-    },
-    {
-      id: "book-3",
-      facility: "Campus Gymnasium & Fitness Complex",
-      type: "GYM",
-      requested_by: "Prof. Anil Verma (Mentor)",
-      department: "Information Tech",
-      date: "18 Oct 2026 (06:00 AM - 08:00 AM)",
-      purpose: "Student Athlete Conditioning Session",
-      status: "PENDING",
-    },
-  ]);
-
-  const [libraryBookings, setLibraryBookings] = useState([
-    {
-      id: "lib-1",
-      class_name: "B.Tech CSE — 2026 Batch (Sem 3)",
-      requested_by: "Prof. Priya Nair",
-      date: "15 Oct 2026 (11:00 AM - 12:30 PM)",
-      status: "APPROVED",
-      notes: "Research paper referencing and IEEE transaction study",
-    },
-    {
-      id: "lib-2",
-      class_name: "BCA — Year 1 (Sem 2)",
-      requested_by: "Prof. Anil Verma",
-      date: "16 Oct 2026 (02:00 PM - 03:30 PM)",
-      status: "PENDING",
-      notes: "Python standard library documentation session",
-    },
-  ]);
-
-  // Handle College Dropdown Selection for Super Admin
-  const handleCollegeChange = (collegeId: string) => {
-    setSelectedCollegeId(collegeId);
-    if (collegeId === "ALL") {
-      localStorage.removeItem("campyteq_active_college_id");
-      localStorage.removeItem("campus360_active_college_id");
-      setMetricsData({
-        total_students: "4,821",
-        total_faculty: "286",
-        total_principals: "2",
-        total_cameras: "14 / 14 Online",
-        attendance_rate: "85.1%",
-        fee_collection: "₹28.4L",
-      });
-    } else if (collegeId.includes("36275")) {
-      localStorage.setItem("campyteq_active_college_id", collegeId);
-      localStorage.setItem("campus360_active_college_id", collegeId);
-      setMetricsData({
-        total_students: "2,680",
-        total_faculty: "152",
-        total_principals: "1 (Dr. Sharma)",
-        total_cameras: "8 / 8 Online",
-        attendance_rate: "88.6%",
-        fee_collection: "₹16.8L",
-      });
-    } else {
-      localStorage.setItem("campyteq_active_college_id", collegeId);
-      localStorage.setItem("campus360_active_college_id", collegeId);
-      setMetricsData({
-        total_students: "2,141",
-        total_faculty: "134",
-        total_principals: "1 (Dr. Mehta)",
-        total_cameras: "6 / 6 Online",
-        attendance_rate: "81.4%",
-        fee_collection: "₹11.6L",
-      });
-    }
-  };
-
-  // Handle Principal Facility Approval/Rejection
-  const handleReviewBooking = (bookingId: string, newStatus: "APPROVED" | "REJECTED") => {
-    setFacilityBookings((prev) =>
-      prev.map((b) => (b.id === bookingId ? { ...b, status: newStatus } : b))
-    );
-  };
-
-  // Super Admin: College & Principal Creation State
+  // Super Admin state
+  const [colleges, setColleges] = useState<CollegeItem[]>([]);
   const [isCollegeModalOpen, setIsCollegeModalOpen] = useState(false);
   const [collegeName, setCollegeName] = useState("");
   const [collegeCode, setCollegeCode] = useState("");
@@ -190,6 +90,89 @@ export function AdminDashboard() {
   const [collegeError, setCollegeError] = useState("");
   const [collegeSuccess, setCollegeSuccess] = useState("");
   const [creatingCollege, setCreatingCollege] = useState(false);
+
+  // Delete college state
+  const [deletingCollege, setDeletingCollege] = useState<CollegeItem | null>(null);
+  const [isDeleting, setIsDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState("");
+
+  // Principal state
+  const [campusSummary, setCampusSummary] = useState<CampusSummaryData | null>(null);
+  const [summaryLoading, setSummaryLoading] = useState(false);
+
+  // HOD state
+  const [departmentDefaulters, setDepartmentDefaulters] = useState<DefaulterStudent[]>([]);
+  const [hodLoading, setHodLoading] = useState(false);
+
+  useEffect(() => {
+    if (isSuperAdmin) {
+      loadColleges();
+    } else if (isPrincipal) {
+      loadCampusSummary();
+    } else if (isHOD) {
+      loadDepartmentRiskRadar();
+    }
+  }, [activeRole, user]);
+
+  const loadColleges = async () => {
+    try {
+      const res = await apiRequest<{ results: CollegeItem[] } | CollegeItem[]>("/colleges/");
+      const list = Array.isArray(res) ? res : res.results || [];
+      setColleges(list);
+    } catch (err) {
+      console.error("Failed to load colleges:", err);
+    }
+  };
+
+  const handleDeleteCollege = async () => {
+    if (!deletingCollege) return;
+    setIsDeleting(true);
+    setDeleteError("");
+    try {
+      await apiRequest(`/colleges/${deletingCollege.id}/`, {
+        method: "DELETE",
+      });
+      // Clear active college if the deleted one was selected
+      if (typeof window !== "undefined") {
+        const activeId = localStorage.getItem("campyteq_active_college_id") || localStorage.getItem("campus360_active_college_id");
+        if (activeId === deletingCollege.id) {
+          localStorage.removeItem("campyteq_active_college_id");
+          localStorage.removeItem("campus360_active_college_id");
+        }
+      }
+      setDeletingCollege(null);
+      await loadColleges();
+    } catch (err: any) {
+      console.error("Failed to delete college:", err);
+      setDeleteError(err.message || "Failed to delete college. Please try again.");
+    } finally {
+      setIsDeleting(false);
+    }
+  };
+
+  const loadCampusSummary = async () => {
+    setSummaryLoading(true);
+    try {
+      const data = await apiRequest<CampusSummaryData>("/attendance/records/campus-summary/");
+      setCampusSummary(data);
+    } catch (err) {
+      console.error("Failed to load campus summary:", err);
+    } finally {
+      setSummaryLoading(false);
+    }
+  };
+
+  const loadDepartmentRiskRadar = async () => {
+    setHodLoading(true);
+    try {
+      const data = await apiRequest<DefaulterStudent[]>("/attendance/records/defaulters/");
+      setDepartmentDefaulters(Array.isArray(data) ? data : (data as any)?.results || []);
+    } catch (err) {
+      console.error("Failed to load department risk radar:", err);
+    } finally {
+      setHodLoading(false);
+    }
+  };
 
   const handleCreateCollegeAndPrincipal = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -227,7 +210,7 @@ export function AdminDashboard() {
       });
 
       setCollegeSuccess(`Successfully created ${createdCollege.name} and provisioned Principal (${principalEmail})!`);
-      setColleges((prev) => [...prev, createdCollege]);
+      loadColleges();
       setCollegeName("");
       setCollegeCode("");
       setCollegeSlug("");
@@ -244,7 +227,7 @@ export function AdminDashboard() {
   return (
     <div className="space-y-6">
       {/* =========================================================================
-          TOP COMMAND BANNER (SUPER ADMIN / PRINCIPAL / HOD)
+          BANNER
          ========================================================================= */}
       <div className="p-6 rounded-2xl bg-gradient-to-r from-indigo-950/70 via-slate-900/60 to-purple-950/60 border border-indigo-500/30 backdrop-blur-xl">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
@@ -254,26 +237,24 @@ export function AdminDashboard() {
                 {isSuperAdmin
                   ? "👑 Super Admin Executive Command"
                   : isPrincipal
-                  ? `🏛️ Principal Console • ${user?.college?.name || "Apex Institute of Tech"}`
-                  : `🎓 HOD Command • Dept. of Computer Science`}
+                  ? `🏛️ Principal Console • ${user?.college?.name || "Campus Administration"}`
+                  : `🎓 HOD Command • Department Level`}
               </Badge>
-              <span className="text-xs text-muted-foreground">Academic Year 2026-2027</span>
+              <span className="text-xs text-muted-foreground">Period Attendance & 75% Risk Radar</span>
             </div>
             <h1 className="text-2xl font-bold tracking-tight text-white mt-1">
               Welcome, {user?.first_name} {user?.last_name}!
             </h1>
             <p className="text-sm text-slate-300 mt-0.5">
               {isSuperAdmin
-                ? "Unified Multi-College Campus Command. Manage colleges, principals, faculties, and cross-college AI Radar."
+                ? "Global Multi-Tenant Administration. Create colleges, provision Principals, and inspect global immutable audit logs."
                 : isPrincipal
-                ? "College Leadership Console. Track department performance, approve gym/seminar bookings, and inspect camera tracking."
-                : "Departmental Leadership Console. Oversee department faculties, manage timetables, and monitor student AI risk radar."}
+                ? "Institutional Attendance Overview. Monitor college-wide attendance rates, department defaulters, and college audit logs."
+                : "Departmental Attendance & Subject Operations. Assign subjects to faculty and monitor student 75% attendance risk radar."}
             </p>
           </div>
 
-          {/* Quick Action Controls */}
           <div className="flex flex-wrap items-center gap-2">
-            {/* Direct Access to Django Admin for Super Admin */}
             {isSuperAdmin && (
               <>
                 <Button
@@ -292,7 +273,6 @@ export function AdminDashboard() {
                   href="http://127.0.0.1:8000/admin/"
                   target="_blank"
                   rel="noreferrer"
-                  id="django-admin-btn"
                   className="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold flex items-center gap-1.5 shadow-md transition-all"
                   title="Direct Access to Django Administration"
                 >
@@ -302,676 +282,551 @@ export function AdminDashboard() {
               </>
             )}
 
-            {/* Principal / HOD Camera Sighting with Photo Upload */}
-            {(isPrincipal || isHOD || isSuperAdmin) && (
-              <Link to="/dashboard/cameras">
-                <Button size="sm" variant="gradient" className="text-xs">
-                  <Video className="h-4 w-4 mr-1.5" /> Track via Camera Photo
+            {isPrincipal && (
+              <Link to="/dashboard/audit">
+                <Button size="sm" variant="outline" className="text-xs border-indigo-500/40 text-indigo-300">
+                  <ShieldCheck className="h-4 w-4 mr-1.5 text-indigo-400" /> College Audit Log
                 </Button>
               </Link>
             )}
 
-            {/* Leave requests overview */}
-            <Link to="/dashboard/leave">
-              <Button size="sm" variant="outline" className="text-xs border-border/70">
-                <CalendarCheck className="h-4 w-4 mr-1.5 text-indigo-400" /> Leave Approvals
-              </Button>
-            </Link>
-          </div>
-        </div>
-
-        {/* =========================================================================
-            DROPDOWN FILTER:
-            - Super Admin: Select between Colleges
-            - Principal: Select between Departments
-           ========================================================================= */}
-        <div className="mt-5 pt-4 border-t border-border/40 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
-          {isSuperAdmin ? (
-            <div className="flex items-center gap-3 w-full sm:w-auto">
-              <span className="text-xs font-semibold text-indigo-300 flex items-center gap-1.5 shrink-0">
-                <Building2 className="h-4 w-4" /> Select College View:
-              </span>
-              <select
-                id="superadmin-college-dropdown"
-                value={selectedCollegeId}
-                onChange={(e) => handleCollegeChange(e.target.value)}
-                className="bg-secondary/80 border border-indigo-500/40 rounded-lg px-3 py-1.5 text-xs text-foreground font-semibold focus:outline-none focus:ring-1 focus:ring-primary shadow-sm"
-              >
-                <option value="ALL">🏢 Whole Campus (All Colleges Combined)</option>
-                {colleges.map((col) => (
-                  <option key={col.id} value={col.id}>
-                    🏛️ {col.name} ({col.code})
-                  </option>
-                ))}
-              </select>
-            </div>
-          ) : isPrincipal ? (
-            <div className="flex items-center gap-3 w-full sm:w-auto">
-              <span className="text-xs font-semibold text-indigo-300 flex items-center gap-1.5 shrink-0">
-                <Layers className="h-4 w-4" /> Filter Department:
-              </span>
-              <select
-                id="principal-department-dropdown"
-                value={selectedDeptId}
-                onChange={(e) => setSelectedDeptId(e.target.value)}
-                className="bg-secondary/80 border border-indigo-500/40 rounded-lg px-3 py-1.5 text-xs text-foreground font-semibold focus:outline-none focus:ring-1 focus:ring-primary shadow-sm"
-              >
-                {departments.map((dept) => (
-                  <option key={dept.id} value={dept.id}>
-                    {dept.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-          ) : (
-            <div className="flex items-center gap-2 text-xs text-purple-300">
-              <Building className="h-4 w-4" />
-              <span>Department of Computer Science & Engineering • HOD Authority</span>
-            </div>
-          )}
-
-          <div className="text-[11px] text-muted-foreground flex items-center gap-2">
-            <span className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse" />
-            <span>Multi-tenant Isolation Active • Role Enforced</span>
-          </div>
-        </div>
-      </div>
-
-      {/* =========================================================================
-          EXECUTIVE KPI METRIC CARDS
-          Super Admin: Students, Teachers, Principals, Cameras, Attendance, Fee Collection
-          Principal: Students, Teachers, Cameras, Attendance, Fee Collection
-          HOD: Department Students, Teachers, Cameras, Attendance, Fee Collection
-         ========================================================================= */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4">
-        {/* Total Students */}
-        <Card className="glass-panel-hover">
-          <CardHeader className="flex flex-row items-center justify-between pb-1 space-y-0">
-            <CardTitle className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-              {isHOD ? "Dept Students" : isSuperAdmin ? "Campus Students" : "College Students"}
-            </CardTitle>
-            <div className="p-2 rounded-lg bg-indigo-500/10 text-indigo-400">
-              <GraduationCap className="h-4 w-4" />
-            </div>
-          </CardHeader>
-          <CardContent>
-            <div className="text-xl font-bold text-foreground">
-              {isHOD ? "1,240" : metricsData.total_students}
-            </div>
-            <p className="text-[10px] text-muted-foreground mt-0.5">Enrolled Roster</p>
-          </CardContent>
-        </Card>
-
-        {/* Total Teachers / Faculty */}
-        <Card className="glass-panel-hover">
-          <CardHeader className="flex flex-row items-center justify-between pb-1 space-y-0">
-            <CardTitle className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-              {isHOD ? "Dept Teachers" : "Total Teachers"}
-            </CardTitle>
-            <div className="p-2 rounded-lg bg-purple-500/10 text-purple-400">
-              <Users className="h-4 w-4" />
-            </div>
-          </CardHeader>
-          <CardContent>
-            <div className="text-xl font-bold text-foreground">
-              {isHOD ? "34 Faculty" : metricsData.total_faculty}
-            </div>
-            <p className="text-[10px] text-muted-foreground mt-0.5">Professors & Mentors</p>
-          </CardContent>
-        </Card>
-
-        {/* Total Principals (for Super Admin) / Department Status (for others) */}
-        {isSuperAdmin ? (
-          <Card className="glass-panel-hover">
-            <CardHeader className="flex flex-row items-center justify-between pb-1 space-y-0">
-              <CardTitle className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-                Principals
-              </CardTitle>
-              <div className="p-2 rounded-lg bg-amber-500/10 text-amber-400">
-                <Building2 className="h-4 w-4" />
-              </div>
-            </CardHeader>
-            <CardContent>
-              <div className="text-xl font-bold text-foreground">{metricsData.total_principals}</div>
-              <p className="text-[10px] text-muted-foreground mt-0.5">Institutional Heads</p>
-            </CardContent>
-          </Card>
-        ) : (
-          <Card className="glass-panel-hover">
-            <CardHeader className="flex flex-row items-center justify-between pb-1 space-y-0">
-              <CardTitle className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-                Lab Classes
-              </CardTitle>
-              <div className="p-2 rounded-lg bg-blue-500/10 text-blue-400">
-                <BookOpen className="h-4 w-4" />
-              </div>
-            </CardHeader>
-            <CardContent>
-              <div className="text-xl font-bold text-foreground">6 Labs Active</div>
-              <p className="text-[10px] text-muted-foreground mt-0.5">CSE Practical Batches</p>
-            </CardContent>
-          </Card>
-        )}
-
-        {/* Authorized Cameras */}
-        <Card className="glass-panel-hover">
-          <CardHeader className="flex flex-row items-center justify-between pb-1 space-y-0">
-            <CardTitle className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-              {isHOD ? "Dept Cameras" : "Campus Cameras"}
-            </CardTitle>
-            <div className="p-2 rounded-lg bg-sky-500/10 text-sky-400">
-              <Video className="h-4 w-4" />
-            </div>
-          </CardHeader>
-          <CardContent>
-            <div className="text-xl font-bold text-foreground">
-              {isHOD ? "4 / 4 Online" : metricsData.total_cameras}
-            </div>
-            <p className="text-[10px] text-muted-foreground mt-0.5">AI Sighting Active</p>
-          </CardContent>
-        </Card>
-
-        {/* Attendance Rate */}
-        <Card className="glass-panel-hover">
-          <CardHeader className="flex flex-row items-center justify-between pb-1 space-y-0">
-            <CardTitle className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-              Attendance
-            </CardTitle>
-            <div className="p-2 rounded-lg bg-emerald-500/10 text-emerald-400">
-              <CalendarCheck className="h-4 w-4" />
-            </div>
-          </CardHeader>
-          <CardContent>
-            <div className="text-xl font-bold text-emerald-400">
-              {isHOD ? "89.2%" : metricsData.attendance_rate}
-            </div>
-            <p className="text-[10px] text-muted-foreground mt-0.5">Above 75% Threshold</p>
-          </CardContent>
-        </Card>
-
-        {/* Fee Collection */}
-        <Card className="glass-panel-hover">
-          <CardHeader className="flex flex-row items-center justify-between pb-1 space-y-0">
-            <CardTitle className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-              Fee Collection
-            </CardTitle>
-            <div className="p-2 rounded-lg bg-teal-500/10 text-teal-400">
-              <CreditCard className="h-4 w-4" />
-            </div>
-          </CardHeader>
-          <CardContent>
-            <div className="text-xl font-bold text-foreground">
-              {isHOD ? "₹9.4L" : metricsData.fee_collection}
-            </div>
-            <p className="text-[10px] text-muted-foreground mt-0.5">Collected this term</p>
-          </CardContent>
-        </Card>
-      </div>
-
-      {/* =========================================================================
-          SUPER ADMIN: CROSS-COLLEGE COMPARISON & AI RADAR
-         ========================================================================= */}
-      {isSuperAdmin && (
-        <Card className="border-indigo-500/30">
-          <CardHeader className="flex flex-row items-center justify-between pb-3">
-            <div>
-              <CardTitle className="text-sm font-semibold">
-                Multi-College Performance & AI Early-Warning Radar
-              </CardTitle>
-              <CardDescription className="text-xs">
-                Comparative analytics across all colleges in the campus ecosystem
-              </CardDescription>
-            </div>
-            <Link to="/dashboard/analytics">
-              <Button size="sm" variant="outline" className="text-xs">
-                <Sparkles className="h-3.5 w-3.5 mr-1 text-indigo-400" /> Deep AI Radar
-              </Button>
-            </Link>
-          </CardHeader>
-          <CardContent className="overflow-x-auto">
-            <table className="w-full text-xs text-left">
-              <thead>
-                <tr className="border-b border-border/60 text-muted-foreground uppercase text-[10px] tracking-wider">
-                  <th className="pb-2.5">College Name</th>
-                  <th className="pb-2.5">Code</th>
-                  <th className="pb-2.5">Principal</th>
-                  <th className="pb-2.5">Students</th>
-                  <th className="pb-2.5">Faculty</th>
-                  <th className="pb-2.5">Cameras</th>
-                  <th className="pb-2.5">Attendance</th>
-                  <th className="pb-2.5">Fee Collection</th>
-                  <th className="pb-2.5">AI Risk Flags</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-border/30">
-                <tr className="hover:bg-secondary/30 transition-colors">
-                  <td className="py-3 font-semibold text-foreground">Apex Institute of Technology</td>
-                  <td className="py-3 font-mono text-indigo-400">APEX-TECH</td>
-                  <td className="py-3 text-slate-300">Dr. Sharma</td>
-                  <td className="py-3">2,680</td>
-                  <td className="py-3">152</td>
-                  <td className="py-3">8 Online</td>
-                  <td className="py-3 text-emerald-400 font-semibold">88.6%</td>
-                  <td className="py-3 font-semibold">₹16.8L</td>
-                  <td className="py-3">
-                    <Badge variant="destructive" className="text-[10px]">
-                      1 High • 2 Med
-                    </Badge>
-                  </td>
-                </tr>
-                <tr className="hover:bg-secondary/30 transition-colors">
-                  <td className="py-3 font-semibold text-foreground">Metropolitan College of Science</td>
-                  <td className="py-3 font-mono text-indigo-400">METRO-SCI</td>
-                  <td className="py-3 text-slate-300">Dr. Vikram Mehta</td>
-                  <td className="py-3">2,141</td>
-                  <td className="py-3">134</td>
-                  <td className="py-3">6 Online</td>
-                  <td className="py-3 text-emerald-400 font-semibold">81.4%</td>
-                  <td className="py-3 font-semibold">₹11.6L</td>
-                  <td className="py-3">
-                    <Badge variant="outline" className="text-[10px] text-amber-300 border-amber-500/40">
-                      2 Med Risk
-                    </Badge>
-                  </td>
-                </tr>
-              </tbody>
-            </table>
-          </CardContent>
-        </Card>
-      )}
-
-      {/* =========================================================================
-          PRINCIPAL & HOD: DEPARTMENT ATTENDANCE & PERFORMANCE BARS
-         ========================================================================= */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <Card className="lg:col-span-2">
-          <CardHeader>
-            <div className="flex items-center justify-between">
-              <div>
-                <CardTitle className="text-base font-semibold">
-                  Department Attendance & Academic Performance
-                </CardTitle>
-                <CardDescription>
-                  {isHOD
-                    ? "Class & batch wise attendance breakdown for CSE Department"
-                    : "Real-time attendance rates across academic divisions"}
-                </CardDescription>
-              </div>
-              <Badge variant="secondary" className="text-xs">
-                Term 2026-27
-              </Badge>
-            </div>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            {[
-              { name: "Computer Science & Engineering", count: "1,240 Students", rate: 89, color: "bg-indigo-500" },
-              { name: "Information Technology", count: "940 Students", rate: 91, color: "bg-emerald-500" },
-              { name: "Electronics & Communication", count: "980 Students", rate: 84, color: "bg-purple-500" },
-              { name: "Civil Engineering", count: "841 Students", rate: 82, color: "bg-amber-500" },
-              { name: "Mechanical Engineering", count: "820 Students", rate: 78, color: "bg-sky-500" },
-            ].map((dept, i) => (
-              <div key={i} className="space-y-1.5">
-                <div className="flex justify-between text-xs font-medium">
-                  <span className="text-foreground">{dept.name}</span>
-                  <span className="text-muted-foreground">
-                    {dept.rate}% ({dept.count})
-                  </span>
-                </div>
-                <div className="w-full h-2 rounded-full bg-secondary/80 overflow-hidden">
-                  <div className={`h-full rounded-full ${dept.color}`} style={{ width: `${dept.rate}%` }} />
-                </div>
-              </div>
-            ))}
-          </CardContent>
-        </Card>
-
-        {/* HOD Specific Actions: Timetable, Mentor Assignment, Library Period */}
-        {isHOD ? (
-          <Card>
-            <CardHeader>
-              <CardTitle className="text-sm font-semibold">HOD Academic Operations</CardTitle>
-              <CardDescription>Department governance tools</CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-3">
-              <Link to="/dashboard/timetable" className="block">
-                <div className="p-3.5 rounded-xl border border-indigo-500/30 bg-indigo-500/10 hover:bg-indigo-500/20 transition-all flex items-center justify-between shadow-sm">
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <h5 className="text-xs font-bold text-foreground">Create & Manage Timetables</h5>
-                      <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-indigo-500 text-white uppercase">HOD Tool</span>
-                    </div>
-                    <p className="text-[10px] text-muted-foreground mt-0.5">Click here to create, edit, or delete faculty timetable slots</p>
-                  </div>
-                  <Button size="sm" variant="gradient" className="h-7 text-[10px] px-2.5 font-semibold">
-                    <Plus className="h-3 w-3 mr-1" /> Create Slot
+            {isHOD && (
+              <>
+                <Link to="/dashboard/timetable">
+                  <Button size="sm" variant="gradient" className="text-xs">
+                    <CalendarCheck className="h-4 w-4 mr-1.5" /> Subject Assignments
                   </Button>
-                </div>
-              </Link>
+                </Link>
+                <Link to="/dashboard/students">
+                  <Button size="sm" variant="outline" className="text-xs border-indigo-500/40 text-indigo-300">
+                    <GraduationCap className="h-4 w-4 mr-1.5" /> Department Roster
+                  </Button>
+                </Link>
+              </>
+            )}
+          </div>
+        </div>
+      </div>
 
-              <Link to="/dashboard/students" className="block">
-                <div className="p-3 rounded-lg border border-border bg-secondary/30 hover:border-indigo-500/40 transition-colors flex items-center justify-between">
-                  <div>
-                    <h5 className="text-xs font-semibold text-foreground">Assign Mentors to Students</h5>
-                    <p className="text-[10px] text-muted-foreground mt-0.5">Pair cohort students with faculty</p>
-                  </div>
-                  <UserPlus className="h-4 w-4 text-purple-400" />
-                </div>
-              </Link>
+      {/* =========================================================================
+          ROLE-SPECIFIC CONTENT
+         ========================================================================= */}
 
-              <Link to="/dashboard/library" className="block">
-                <div className="p-3 rounded-lg border border-border bg-secondary/30 hover:border-indigo-500/40 transition-colors flex items-center justify-between">
-                  <div>
-                    <h5 className="text-xs font-semibold text-foreground">Book Library Class Period</h5>
-                    <p className="text-[10px] text-muted-foreground mt-0.5">Reserve reading hall for your class</p>
-                  </div>
-                  <Library className="h-4 w-4 text-emerald-400" />
-                </div>
-              </Link>
+      {/* 1. SUPER ADMIN VIEW */}
+      {isSuperAdmin && (
+        <div className="space-y-6">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <Card className="glass-panel-hover">
+              <CardHeader className="flex flex-row items-center justify-between pb-2">
+                <CardTitle className="text-xs font-semibold uppercase text-muted-foreground">
+                  Registered Colleges
+                </CardTitle>
+                <Building2 className="h-4 w-4 text-indigo-400" />
+              </CardHeader>
+              <CardContent>
+                <div className="text-2xl font-bold">{colleges.length}</div>
+                <p className="text-xs text-muted-foreground mt-1">Multi-tenant isolated entities</p>
+              </CardContent>
+            </Card>
 
-              <Link to="/dashboard/exams" className="block">
-                <div className="p-3 rounded-lg border border-border bg-secondary/30 hover:border-indigo-500/40 transition-colors flex items-center justify-between">
-                  <div>
-                    <h5 className="text-xs font-semibold text-foreground">Department Exams & Results</h5>
-                    <p className="text-[10px] text-muted-foreground mt-0.5">Review Midterm & semester marks</p>
-                  </div>
-                  <FileSpreadsheet className="h-4 w-4 text-amber-400" />
-                </div>
-              </Link>
-            </CardContent>
-          </Card>
-        ) : (
-          /* Principal & Super Admin: Facility Approvals Card */
+            <Card className="glass-panel-hover">
+              <CardHeader className="flex flex-row items-center justify-between pb-2">
+                <CardTitle className="text-xs font-semibold uppercase text-muted-foreground">
+                  Data Scope
+                </CardTitle>
+                <ShieldCheck className="h-4 w-4 text-emerald-400" />
+              </CardHeader>
+              <CardContent>
+                <div className="text-2xl font-bold text-emerald-400">Zero Student Data</div>
+                <p className="text-xs text-muted-foreground mt-1">Super Admin restricted from student PII</p>
+              </CardContent>
+            </Card>
+
+            <Card className="glass-panel-hover">
+              <CardHeader className="flex flex-row items-center justify-between pb-2">
+                <CardTitle className="text-xs font-semibold uppercase text-muted-foreground">
+                  Global Audit Log
+                </CardTitle>
+                <ShieldCheck className="h-4 w-4 text-indigo-400" />
+              </CardHeader>
+              <CardContent>
+                <div className="text-2xl font-bold">Immutable</div>
+                <p className="text-xs text-muted-foreground mt-1">Append-only security records</p>
+              </CardContent>
+            </Card>
+
+            <Card className="glass-panel-hover">
+              <CardHeader className="flex flex-row items-center justify-between pb-2">
+                <CardTitle className="text-xs font-semibold uppercase text-muted-foreground">
+                  System Console
+                </CardTitle>
+                <ExternalLink className="h-4 w-4 text-purple-400" />
+              </CardHeader>
+              <CardContent>
+                <div className="text-2xl font-bold">Active</div>
+                <p className="text-xs text-muted-foreground mt-1">PostgreSQL/SQLite Engine</p>
+              </CardContent>
+            </Card>
+          </div>
+
           <Card>
             <CardHeader className="flex flex-row items-center justify-between">
               <div>
-                <CardTitle className="text-sm font-semibold">Facility Bookings Approval</CardTitle>
-                <CardDescription>Gym, Seminar Hall, and Turf requests</CardDescription>
+                <CardTitle className="text-base font-semibold">Colleges & Tenants</CardTitle>
+                <CardDescription>All academic institutions onboarded on CampyTeq</CardDescription>
               </div>
-              <Link to="/dashboard/facilities" className="text-xs text-indigo-400 hover:underline">
-                View All →
-              </Link>
+              <Button size="sm" onClick={() => setIsCollegeModalOpen(true)}>
+                <Plus className="h-4 w-4 mr-1.5" /> Add College
+              </Button>
             </CardHeader>
-            <CardContent className="space-y-3">
-              {facilityBookings.map((b) => (
-                <div
-                  key={b.id}
-                  className="p-3 rounded-lg border border-border/60 bg-secondary/30 space-y-2 text-xs"
-                >
-                  <div className="flex items-start justify-between">
-                    <div>
-                      <p className="font-semibold text-foreground">{b.facility}</p>
-                      <p className="text-[10px] text-muted-foreground">
-                        {b.requested_by} • {b.department}
-                      </p>
-                    </div>
-                    <Badge
-                      variant={
-                        b.status === "APPROVED"
-                          ? "success"
-                          : b.status === "REJECTED"
-                          ? "destructive"
-                          : "outline"
-                      }
-                      className="text-[10px]"
-                    >
-                      {b.status}
-                    </Badge>
-                  </div>
-
-                  <p className="text-[10px] text-slate-300">{b.date}</p>
-
-                  {isPrincipal && b.status === "PENDING" && (
-                    <div className="flex items-center gap-2 pt-1 border-t border-border/40">
-                      <Button
-                        size="sm"
-                        variant="gradient"
-                        className="text-[10px] h-6 px-2.5"
-                        onClick={() => handleReviewBooking(b.id, "APPROVED")}
-                      >
-                        Approve
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        className="text-[10px] h-6 px-2 text-red-400 border-red-500/30"
-                        onClick={() => handleReviewBooking(b.id, "REJECTED")}
-                      >
-                        Reject
-                      </Button>
-                    </div>
-                  )}
-                </div>
-              ))}
+            <CardContent>
+              <div className="overflow-x-auto">
+                <table className="w-full text-xs text-left">
+                  <thead className="bg-secondary/40 text-muted-foreground border-b border-border/40">
+                    <tr>
+                      <th className="p-3">College Name</th>
+                      <th className="p-3">Code</th>
+                      <th className="p-3">Principal</th>
+                      <th className="p-3 text-center">Students</th>
+                      <th className="p-3 text-center">Faculty</th>
+                      <th className="p-3 text-center">Depts</th>
+                      <th className="p-3">Status</th>
+                      <th className="p-3 text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-border/20">
+                    {colleges.length === 0 ? (
+                      <tr>
+                        <td colSpan={8} className="p-6 text-center text-muted-foreground">
+                          No colleges onboarded yet. Click &quot;Add College&quot; above to provision a college tenant.
+                        </td>
+                      </tr>
+                    ) : (
+                      colleges.map((col) => (
+                        <tr key={col.id} className="hover:bg-secondary/20">
+                          <td className="p-3 font-semibold text-foreground">
+                            <div>{col.name}</div>
+                            <div className="text-[10px] text-muted-foreground font-normal">{col.domain || "—"}</div>
+                          </td>
+                          <td className="p-3">
+                            <Badge variant="outline">{col.code}</Badge>
+                          </td>
+                          <td className="p-3">
+                            <div className="font-medium text-foreground">{col.principal_name || "Unassigned"}</div>
+                            {col.principal_email && col.principal_email !== "—" && (
+                              <div className="text-[10px] text-muted-foreground">{col.principal_email}</div>
+                            )}
+                          </td>
+                          <td className="p-3 text-center font-bold text-foreground">{col.total_students ?? 0}</td>
+                          <td className="p-3 text-center font-medium text-muted-foreground">{col.total_faculty ?? 0}</td>
+                          <td className="p-3 text-center font-medium text-muted-foreground">{col.total_departments ?? 0}</td>
+                          <td className="p-3">
+                            <Badge variant="success">{col.status}</Badge>
+                          </td>
+                          <td className="p-3 text-right">
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => {
+                                setDeleteError("");
+                                setDeletingCollege(col);
+                              }}
+                              className="text-red-400 hover:text-red-300 hover:bg-red-500/10 h-7 px-2.5 text-xs inline-flex items-center"
+                              title={`Delete ${col.name}`}
+                            >
+                              <Trash2 className="h-3.5 w-3.5 mr-1" />
+                              Delete
+                            </Button>
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
             </CardContent>
           </Card>
-        )}
-      </div>
+        </div>
+      )}
 
-      {/* =========================================================================
-          LIBRARY PERIOD BOOKINGS & CLASS EXAMS (FOR PRINCIPAL & HOD)
-         ========================================================================= */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* Class Library Bookings */}
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between">
-            <div>
-              <CardTitle className="text-sm font-semibold">Library Class Bookings</CardTitle>
-              <CardDescription>Scheduled library periods booked by academic classes</CardDescription>
-            </div>
-            <Link to="/dashboard/library" className="text-xs text-indigo-400 hover:underline">
-              Library Console →
-            </Link>
-          </CardHeader>
-          <CardContent className="space-y-3">
-            {libraryBookings.map((lib) => (
-              <div
-                key={lib.id}
-                className="p-3 rounded-lg border border-border/50 bg-secondary/20 flex items-center justify-between text-xs"
-              >
-                <div>
-                  <h5 className="font-semibold text-foreground">{lib.class_name}</h5>
-                  <p className="text-[10px] text-muted-foreground mt-0.5">
-                    Booked by: {lib.requested_by} • {lib.date}
-                  </p>
-                  <p className="text-[10px] text-slate-300 italic mt-0.5">"{lib.notes}"</p>
-                </div>
-                <Badge
-                  variant={lib.status === "APPROVED" ? "success" : "outline"}
-                  className="text-[10px]"
-                >
-                  {lib.status}
-                </Badge>
+      {/* 2. PRINCIPAL VIEW */}
+      {isPrincipal && (
+        <div className="space-y-6">
+          {summaryLoading ? (
+            <div className="text-center py-10 text-muted-foreground text-sm">Loading campus attendance summary...</div>
+          ) : (
+            <>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                <Card className="glass-panel-hover">
+                  <CardHeader className="flex flex-row items-center justify-between pb-2">
+                    <CardTitle className="text-xs font-semibold uppercase text-muted-foreground">
+                      Campus Attendance
+                    </CardTitle>
+                    <BarChart3 className="h-4 w-4 text-indigo-400" />
+                  </CardHeader>
+                  <CardContent>
+                    <div className="text-2xl font-bold">
+                      {campusSummary?.overall_attendance_percentage || 100.0}%
+                    </div>
+                    <div className="mt-2">
+                      {(campusSummary?.overall_attendance_percentage || 100.0) >= 75.0 ? (
+                        <Badge variant="success">Eligible Overall (≥ 75%)</Badge>
+                      ) : (
+                        <Badge variant="destructive">College Shortage Warning</Badge>
+                      )}
+                    </div>
+                  </CardContent>
+                </Card>
+
+                <Card className="glass-panel-hover">
+                  <CardHeader className="flex flex-row items-center justify-between pb-2">
+                    <CardTitle className="text-xs font-semibold uppercase text-muted-foreground">
+                      Enrolled Students
+                    </CardTitle>
+                    <GraduationCap className="h-4 w-4 text-indigo-400" />
+                  </CardHeader>
+                  <CardContent>
+                    <div className="text-2xl font-bold">{campusSummary?.total_students || 0}</div>
+                    <p className="text-xs text-muted-foreground mt-1">Active student body</p>
+                  </CardContent>
+                </Card>
+
+                <Card className="glass-panel-hover">
+                  <CardHeader className="flex flex-row items-center justify-between pb-2">
+                    <CardTitle className="text-xs font-semibold uppercase text-muted-foreground">
+                      Students At-Risk
+                    </CardTitle>
+                    <AlertTriangle className="h-4 w-4 text-red-400" />
+                  </CardHeader>
+                  <CardContent>
+                    <div className="text-2xl font-bold text-red-400">
+                      {campusSummary?.total_at_risk_count || 0}
+                    </div>
+                    <p className="text-xs text-muted-foreground mt-1">Below mandatory 75% threshold</p>
+                  </CardContent>
+                </Card>
+
+                <Card className="glass-panel-hover">
+                  <CardHeader className="flex flex-row items-center justify-between pb-2">
+                    <CardTitle className="text-xs font-semibold uppercase text-muted-foreground">
+                      Departments
+                    </CardTitle>
+                    <Layers className="h-4 w-4 text-purple-400" />
+                  </CardHeader>
+                  <CardContent>
+                    <div className="text-2xl font-bold">
+                      {campusSummary?.departments?.length || 0}
+                    </div>
+                    <p className="text-xs text-muted-foreground mt-1">Academic faculties</p>
+                  </CardContent>
+                </Card>
               </div>
-            ))}
-          </CardContent>
-        </Card>
 
-        {/* Class & Department Exams / Results Quick Access */}
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between">
-            <div>
-              <CardTitle className="text-sm font-semibold">Exams & Gradebook Telemetry</CardTitle>
-              <CardDescription>Class-wise and department-wise examination results</CardDescription>
-            </div>
-            <Link to="/dashboard/exams" className="text-xs text-indigo-400 hover:underline">
-              Full Results Roster →
-            </Link>
-          </CardHeader>
-          <CardContent className="space-y-3">
-            <div className="p-3 rounded-lg border border-border/50 bg-secondary/20 flex items-center justify-between text-xs">
+              <Card>
+                <CardHeader>
+                  <CardTitle className="text-base font-semibold">Department Attendance & Risk Breakdown</CardTitle>
+                  <CardDescription>Drill-down by academic department across the campus</CardDescription>
+                </CardHeader>
+                <CardContent>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-xs text-left">
+                      <thead className="bg-secondary/40 text-muted-foreground border-b border-border/40">
+                        <tr>
+                          <th className="p-3">Department</th>
+                          <th className="p-3">Code</th>
+                          <th className="p-3">Total Students</th>
+                          <th className="p-3">At-Risk Students (&lt; 75%)</th>
+                          <th className="p-3">Average Attendance</th>
+                          <th className="p-3">Health Status</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-border/20">
+                        {campusSummary?.departments?.map((dept) => (
+                          <tr key={dept.department_id} className="hover:bg-secondary/20">
+                            <td className="p-3 font-semibold text-foreground">{dept.department_name}</td>
+                            <td className="p-3">
+                              <Badge variant="outline">{dept.department_code}</Badge>
+                            </td>
+                            <td className="p-3">{dept.total_students}</td>
+                            <td className="p-3">
+                              {dept.at_risk_count > 0 ? (
+                                <Badge variant="destructive">{dept.at_risk_count} Defaulters</Badge>
+                              ) : (
+                                <Badge variant="success">0 Defaulters</Badge>
+                              )}
+                            </td>
+                            <td className="p-3 font-semibold">
+                              {dept.average_attendance_percentage}%
+                            </td>
+                            <td className="p-3">
+                              {dept.average_attendance_percentage >= 75.0 ? (
+                                <span className="text-emerald-400 font-medium flex items-center gap-1">
+                                  <CheckCircle className="h-3.5 w-3.5" /> Optimal
+                                </span>
+                              ) : (
+                                <span className="text-red-400 font-medium flex items-center gap-1">
+                                  <AlertTriangle className="h-3.5 w-3.5" /> Action Required
+                                </span>
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </CardContent>
+              </Card>
+            </>
+          )}
+        </div>
+      )}
+
+      {/* 3. HOD VIEW */}
+      {isHOD && (
+        <div className="space-y-6">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <Card className="glass-panel-hover">
+              <CardHeader className="flex flex-row items-center justify-between pb-2">
+                <CardTitle className="text-xs font-semibold uppercase text-muted-foreground">
+                  Department Risk Radar
+                </CardTitle>
+                <AlertTriangle className="h-4 w-4 text-red-400" />
+              </CardHeader>
+              <CardContent>
+                <div className="text-2xl font-bold text-red-400">{departmentDefaulters.length}</div>
+                <p className="text-xs text-muted-foreground mt-1">Students below 75% in department</p>
+              </CardContent>
+            </Card>
+
+            <Card className="glass-panel-hover">
+              <CardHeader className="flex flex-row items-center justify-between pb-2">
+                <CardTitle className="text-xs font-semibold uppercase text-muted-foreground">
+                  Subject Assignments
+                </CardTitle>
+                <CalendarCheck className="h-4 w-4 text-indigo-400" />
+              </CardHeader>
+              <CardContent>
+                <Link to="/dashboard/timetable" className="text-xs font-semibold text-indigo-400 hover:underline flex items-center gap-1 mt-2">
+                  Manage Teaching Faculty <ArrowRight className="h-3 w-3" />
+                </Link>
+                <p className="text-xs text-muted-foreground mt-1">Assign subjects or substitute faculty</p>
+              </CardContent>
+            </Card>
+
+            <Card className="glass-panel-hover">
+              <CardHeader className="flex flex-row items-center justify-between pb-2">
+                <CardTitle className="text-xs font-semibold uppercase text-muted-foreground">
+                  Department Roster
+                </CardTitle>
+                <GraduationCap className="h-4 w-4 text-purple-400" />
+              </CardHeader>
+              <CardContent>
+                <Link to="/dashboard/students" className="text-xs font-semibold text-purple-400 hover:underline flex items-center gap-1 mt-2">
+                  View Student Records <ArrowRight className="h-3 w-3" />
+                </Link>
+                <p className="text-xs text-muted-foreground mt-1">Scoped strictly to own department</p>
+              </CardContent>
+            </Card>
+          </div>
+
+          <Card>
+            <CardHeader className="flex flex-row items-center justify-between">
               <div>
-                <h5 className="font-semibold text-foreground">B.Tech CSE — Midterm Evaluation (CS301 & CS302)</h5>
-                <p className="text-[10px] text-muted-foreground mt-0.5">Class Average: 84.8% • 98% Pass Rate</p>
+                <CardTitle className="text-base font-semibold">Department 75% Attendance Risk Radar</CardTitle>
+                <CardDescription>Defaulter students requiring recovery classes before examination eligibility</CardDescription>
               </div>
-              <Badge variant="success" className="text-[10px]">
-                Entered & Verified
-              </Badge>
-            </div>
-
-            <div className="p-3 rounded-lg border border-border/50 bg-secondary/20 flex items-center justify-between text-xs">
-              <div>
-                <h5 className="font-semibold text-foreground">BCA Year 1 — Programming Practical Viva</h5>
-                <p className="text-[10px] text-muted-foreground mt-0.5">Lab 02 Assessment completed</p>
-              </div>
-              <Badge variant="outline" className="text-[10px] text-indigo-400 border-indigo-500/30">
-                Evaluation Finalized
-              </Badge>
-            </div>
-
-            <div className="p-3 rounded-lg border border-border/50 bg-secondary/20 flex items-center justify-between text-xs">
-              <div>
-                <h5 className="font-semibold text-foreground">B.Tech IT — Database Systems Lab Examination</h5>
-                <p className="text-[10px] text-muted-foreground mt-0.5">Grade distribution ready for HOD sign-off</p>
-              </div>
-              <Link to="/dashboard/exams">
-                <Button size="sm" variant="outline" className="text-[10px] h-7">
-                  View Results
+              <Link to="/dashboard/attendance">
+                <Button size="sm" variant="outline" className="text-xs">
+                  Full Attendance Radar
                 </Button>
               </Link>
-            </div>
-          </CardContent>
-        </Card>
-      </div>
+            </CardHeader>
+            <CardContent>
+              {hodLoading ? (
+                <div className="text-center py-6 text-muted-foreground text-xs">Loading department radar...</div>
+              ) : departmentDefaulters.length === 0 ? (
+                <div className="text-center py-8 text-emerald-400 text-sm font-semibold flex flex-col items-center gap-2">
+                  <CheckCircle className="h-8 w-8" />
+                  <span>No students in your department are currently below the 75% attendance threshold!</span>
+                </div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-xs text-left">
+                    <thead className="bg-secondary/40 text-muted-foreground border-b border-border/40">
+                      <tr>
+                        <th className="p-3">Student Name</th>
+                        <th className="p-3">Roll Number</th>
+                        <th className="p-3">Conducted</th>
+                        <th className="p-3">Attended</th>
+                        <th className="p-3">Current %</th>
+                        <th className="p-3">Classes to Recover</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-border/20">
+                      {departmentDefaulters.map((d) => (
+                        <tr key={d.student_id} className="hover:bg-secondary/20">
+                          <td className="p-3 font-semibold text-foreground">{d.student_name}</td>
+                          <td className="p-3 font-mono">{d.roll_number}</td>
+                          <td className="p-3">{d.conducted_sessions}</td>
+                          <td className="p-3">{d.attended_sessions}</td>
+                          <td className="p-3">
+                            <Badge variant="destructive">{d.attendance_percentage}%</Badge>
+                          </td>
+                          <td className="p-3 font-semibold text-amber-400">
+                            Must attend {d.classes_needed_to_recover} consecutive classes
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </CardContent>
+          </Card>
+        </div>
+      )}
 
       {/* =========================================================================
-          PROVISION COLLEGE & PRINCIPAL MODAL (SUPER ADMIN ONLY)
+          ADD COLLEGE MODAL (SUPER ADMIN)
          ========================================================================= */}
       {isCollegeModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
-          <div className="bg-card border border-border/80 rounded-2xl w-full max-w-lg overflow-hidden shadow-2xl animate-in fade-in zoom-in-95 duration-200">
-            <div className="flex items-center justify-between px-6 py-4 border-b border-border/60 bg-muted/30">
-              <div className="flex items-center gap-2">
-                <Building2 className="h-5 w-5 text-indigo-400" />
-                <h3 className="text-base font-semibold text-foreground">Provision College & Principal</h3>
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
+          <div className="bg-card border border-border rounded-xl shadow-2xl max-w-md w-full p-6 space-y-4">
+            <h3 className="text-base font-bold text-foreground">Create New College & Principal</h3>
+            <p className="text-xs text-muted-foreground">
+              Establishes a new tenant database boundary and provisions its initial Principal administrator.
+            </p>
+            {collegeError && <div className="p-3 rounded-lg bg-red-500/10 text-red-400 text-xs">{collegeError}</div>}
+            {collegeSuccess && <div className="p-3 rounded-lg bg-emerald-500/10 text-emerald-400 text-xs">{collegeSuccess}</div>}
+            <form onSubmit={handleCreateCollegeAndPrincipal} className="space-y-3">
+              <div>
+                <label className="text-xs font-medium text-foreground">College Name</label>
+                <Input
+                  required
+                  placeholder="e.g. Royal College of Technology"
+                  value={collegeName}
+                  onChange={(e) => setCollegeName(e.target.value)}
+                  className="mt-1 text-xs"
+                />
               </div>
-              <button
-                onClick={() => setIsCollegeModalOpen(false)}
-                className="text-muted-foreground hover:text-foreground transition-colors p-1"
-              >
-                <X className="h-5 w-5" />
-              </button>
-            </div>
-
-            <form onSubmit={handleCreateCollegeAndPrincipal} className="p-6 space-y-4 text-xs">
-              {collegeError && (
-                <div className="p-3 rounded-lg bg-red-500/10 border border-red-500/30 text-red-400">
-                  {collegeError}
-                </div>
-              )}
-              {collegeSuccess && (
-                <div className="p-3 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 flex items-center gap-2">
-                  <Check className="h-4 w-4 shrink-0" />
-                  <span>{collegeSuccess}</span>
-                </div>
-              )}
-
-              <div className="text-muted-foreground font-semibold uppercase text-[10px] tracking-wider">
-                1. College Details
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div className="space-y-1 col-span-2">
-                  <label className="text-muted-foreground font-medium">College Name *</label>
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="text-xs font-medium text-foreground">Code</label>
                   <Input
-                    type="text"
                     required
-                    placeholder="e.g. Apex Institute of Engineering"
-                    value={collegeName}
-                    onChange={(e) => {
-                      setCollegeName(e.target.value);
-                      if (!collegeSlug) {
-                        setCollegeSlug(e.target.value.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, ""));
-                      }
-                    }}
-                  />
-                </div>
-                <div className="space-y-1">
-                  <label className="text-muted-foreground font-medium">College Code *</label>
-                  <Input
-                    type="text"
-                    required
-                    placeholder="e.g. AIE"
+                    placeholder="e.g. RCT"
                     value={collegeCode}
-                    onChange={(e) => setCollegeCode(e.target.value.toUpperCase())}
+                    onChange={(e) => setCollegeCode(e.target.value)}
+                    className="mt-1 text-xs"
                   />
                 </div>
-                <div className="space-y-1">
-                  <label className="text-muted-foreground font-medium">Slug *</label>
+                <div>
+                  <label className="text-xs font-medium text-foreground">Domain</label>
                   <Input
-                    type="text"
-                    required
-                    placeholder="e.g. apex-eng"
-                    value={collegeSlug}
-                    onChange={(e) => setCollegeSlug(e.target.value.toLowerCase())}
-                  />
-                </div>
-                <div className="space-y-1 col-span-2">
-                  <label className="text-muted-foreground font-medium">Domain (Optional)</label>
-                  <Input
-                    type="text"
-                    placeholder="e.g. aie.edu.in"
+                    placeholder="e.g. rct.edu"
                     value={collegeDomain}
                     onChange={(e) => setCollegeDomain(e.target.value)}
+                    className="mt-1 text-xs"
                   />
                 </div>
               </div>
-
-              <div className="pt-2 text-muted-foreground font-semibold uppercase text-[10px] tracking-wider border-t border-border/40">
-                2. Principal Account Credentials
+              <div className="pt-2 border-t border-border/40">
+                <label className="text-xs font-medium text-foreground">Principal Name</label>
+                <Input
+                  required
+                  placeholder="e.g. Dr. Ramesh Kumar"
+                  value={principalName}
+                  onChange={(e) => setPrincipalName(e.target.value)}
+                  className="mt-1 text-xs"
+                />
               </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div className="space-y-1 col-span-2">
-                  <label className="text-muted-foreground font-medium">Principal Full Name *</label>
-                  <Input
-                    type="text"
-                    required
-                    placeholder="e.g. Dr. Arthur Vance"
-                    value={principalName}
-                    onChange={(e) => setPrincipalName(e.target.value)}
-                  />
-                </div>
-                <div className="space-y-1 col-span-2">
-                  <label className="text-muted-foreground font-medium">Principal Email *</label>
-                  <Input
-                    type="email"
-                    required
-                    placeholder="principal@aie.edu.in"
-                    value={principalEmail}
-                    onChange={(e) => setPrincipalEmail(e.target.value)}
-                  />
-                </div>
-                <div className="space-y-1 col-span-2">
-                  <label className="text-muted-foreground font-medium">Temporary Password *</label>
-                  <Input
-                    type="password"
-                    required
-                    placeholder="Minimum 8 characters"
-                    value={principalPassword}
-                    onChange={(e) => setPrincipalPassword(e.target.value)}
-                  />
-                </div>
+              <div>
+                <label className="text-xs font-medium text-foreground">Principal Email</label>
+                <Input
+                  required
+                  type="email"
+                  placeholder="e.g. principal@rct.edu"
+                  value={principalEmail}
+                  onChange={(e) => setPrincipalEmail(e.target.value)}
+                  className="mt-1 text-xs"
+                />
               </div>
-
-              <div className="pt-4 flex items-center justify-end gap-2 border-t border-border/60">
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => setIsCollegeModalOpen(false)}
-                  disabled={creatingCollege}
-                >
-                  Close
+              <div className="flex items-center justify-end gap-2 pt-2">
+                <Button type="button" variant="outline" size="sm" onClick={() => setIsCollegeModalOpen(false)}>
+                  Cancel
                 </Button>
-                <Button
-                  type="submit"
-                  variant="gradient"
-                  disabled={creatingCollege}
-                  className="bg-indigo-600 hover:bg-indigo-500 text-white"
-                >
-                  {creatingCollege ? "Creating..." : "Create College & Principal"}
+                <Button type="submit" size="sm" disabled={creatingCollege}>
+                  {creatingCollege ? "Creating..." : "Provision College"}
                 </Button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* =========================================================================
+          DELETE COLLEGE CONFIRMATION MODAL (SUPER ADMIN)
+         ========================================================================= */}
+      {deletingCollege && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
+          <div className="bg-card border border-border rounded-xl shadow-2xl max-w-md w-full p-6 space-y-4">
+            <div className="flex items-center gap-3 text-red-400">
+              <div className="p-2.5 rounded-full bg-red-500/10">
+                <AlertTriangle className="h-5 w-5" />
+              </div>
+              <div>
+                <h3 className="text-base font-bold text-foreground">Confirm College Deletion</h3>
+                <p className="text-xs text-muted-foreground">This action will soft-delete the tenant.</p>
+              </div>
+            </div>
+
+            <div className="p-3.5 rounded-lg bg-secondary/40 border border-border/40 space-y-1.5 text-xs">
+              <div className="font-semibold text-foreground text-sm">{deletingCollege.name}</div>
+              <div className="text-muted-foreground flex items-center gap-2">
+                <span>Code: <Badge variant="outline">{deletingCollege.code}</Badge></span>
+                {deletingCollege.domain && <span>Domain: {deletingCollege.domain}</span>}
+              </div>
+              <div className="text-muted-foreground pt-1">
+                Contains <strong className="text-foreground">{deletingCollege.total_students ?? 0}</strong> students,{" "}
+                <strong className="text-foreground">{deletingCollege.total_faculty ?? 0}</strong> faculty across{" "}
+                <strong className="text-foreground">{deletingCollege.total_departments ?? 0}</strong> departments.
+              </div>
+            </div>
+
+            {deleteError && (
+              <div className="p-3 rounded-lg bg-red-500/10 text-red-400 text-xs">
+                {deleteError}
+              </div>
+            )}
+
+            <p className="text-xs text-muted-foreground leading-relaxed">
+              Deactivating this college will exclude it from active tenant routing and immediately revoke access for all associated users. An immutable audit record (<code className="text-foreground font-mono">COLLEGE_DELETED</code>) will be recorded.
+            </p>
+
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  setDeletingCollege(null);
+                  setDeleteError("");
+                }}
+                disabled={isDeleting}
+              >
+                Cancel
+              </Button>
+              <Button
+                type="button"
+                variant="destructive"
+                size="sm"
+                onClick={handleDeleteCollege}
+                disabled={isDeleting}
+                className="bg-red-600 hover:bg-red-700 text-white"
+              >
+                {isDeleting ? "Deleting..." : "Delete College"}
+              </Button>
+            </div>
           </div>
         </div>
       )}

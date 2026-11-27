@@ -1,18 +1,16 @@
 import pytest
 from datetime import date, time, timedelta
 from django.utils import timezone
+from django.conf import settings
 from rest_framework.test import APIClient
 
 from accounts.models import User, UserRole, AuditLog
 from colleges.models import College
 from departments.models import Department
-from academics.models import Course, Batch, Semester, Subject, ClassSection, ClassIncharge, SubjectAssignment
-from students.models import Student, MentorAssignment, MenteeCounselingNote, ParentWardLink
+from academics.models import Course, Batch, Semester, Subject, ClassSection, SubjectAssignment
+from students.models import Student, ParentWardLink
 from faculty.models import Faculty
 from attendance.models import AttendanceSession, StudentAttendance
-from tracking.models import FaceEnrollment
-from library.models import LibraryBooking
-from facilities.models import Facility, FacilityBooking
 
 
 @pytest.mark.django_db
@@ -90,13 +88,6 @@ class TestRolesAndPermissionsSpec:
             designation="ASSISTANT_PROFESSOR", joining_date=date(2021, 1, 1)
         )
 
-        self.lib_user = User.objects.create_user(
-            email="lib@apex.edu", password="Password123!", role="LIBRARY_FACULTY", college=self.college, first_name="Anita"
-        )
-        self.security_user = User.objects.create_user(
-            email="sec@apex.edu", password="Password123!", role="SECURITY", college=self.college, first_name="Shyam"
-        )
-
         # 5. Students & Parents
         self.student1_user = User.objects.create_user(
             email="stu1@apex.edu", password="Password123!", role="STUDENT", college=self.college, first_name="Rahul"
@@ -129,106 +120,101 @@ class TestRolesAndPermissionsSpec:
     # 1. Multi-tenant isolation on every queryset
     # -------------------------------------------------------------
     def test_tenant_isolation_on_all_querysets(self):
-        """Cross-college requests return 404 or empty results."""
-        self.client.force_authenticate(user=self.other_user)
-        # Class list
-        res = self.client.get(f"/api/v1/faculty/classes/{self.class_sec_a.id}/risk-radar/")
-        assert res.status_code in [403, 404]
+        """Cross-college queries return 404 or empty list. No data leaks."""
+        self.client.force_authenticate(user=self.faculty1_user)
 
-        # Library availability
-        res_lib = self.client.get(f"/api/v1/library/bookings/availability/?date={date.today()}")
-        assert res_lib.status_code in [403, 404]
+        # Department list should only show apex departments
+        res = self.client.get("/api/v1/departments/")
+        assert res.status_code == 200
+        dept_codes = [d["code"] for d in res.data["results"]] if "results" in res.data else [d["code"] for d in res.data]
+        assert "MECH" not in dept_codes
+        assert "CSE" in dept_codes
+
+        # Query other college department directly -> 404
+        res_other = self.client.get(f"/api/v1/departments/{self.dept_other.id}/")
+        assert res_other.status_code == 404
+
+        # Cross-college student query -> 404
+        res_stu = self.client.get(f"/api/v1/students/{self.other_user.id}/")
+        assert res_stu.status_code in [403, 404]
 
     # -------------------------------------------------------------
     # 2. Multi-role, switch-role, and active-role-only permissions
     # -------------------------------------------------------------
     def test_multi_role_and_switch_role_audit_and_active_role_only(self):
         """Switch-role requires held active role, issues fresh JWT, logs acting_role, and grants ONLY active role."""
-        # Assign Faculty1 as Class Incharge
-        ClassIncharge.objects.create(
-            college=self.college, department=self.dept_cs, class_section=self.class_sec_a,
-            faculty=self.faculty1, academic_year="2026-2027", is_active=True
+        # HOD user also holds FACULTY role
+        UserRole.objects.create(
+            college=self.college, user=self.hod_user, role="FACULTY", source="base", is_active=True
         )
 
-        # Verify UserRole was auto-created for CLASS_INCHARGE
-        assert UserRole.objects.filter(user=self.faculty1_user, role="CLASS_INCHARGE", is_active=True).exists()
+        self.client.force_authenticate(user=self.hod_user)
 
-        # Switch to CLASS_INCHARGE
-        self.client.force_authenticate(user=self.faculty1_user)
-        res = self.client.post("/api/v1/accounts/switch-role/", {"role": "CLASS_INCHARGE"})
+        # Switch to FACULTY
+        res = self.client.post("/api/v1/accounts/switch-role/", {"role": "FACULTY"})
         assert res.status_code == 200
-        assert res.data["active_role"] == "CLASS_INCHARGE"
+        assert res.data["active_role"] == "FACULTY"
         assert "access" in res.data
 
         # Verify audit log recorded old_role, new_role, acting_role
-        log = AuditLog.objects.filter(user=self.faculty1_user, action__in=["ROLE_SWITCH", "role.switch"]).latest("timestamp")
-        assert log.acting_role == "CLASS_INCHARGE"
-        assert log.new_values["new_role"] == "CLASS_INCHARGE"
+        log = AuditLog.objects.filter(user=self.hod_user, action__in=["ROLE_SWITCH", "role.switch"]).latest("timestamp")
+        assert log.acting_role == "FACULTY"
+        assert log.new_values["new_role"] == "FACULTY"
 
-        # Attempting to switch to unheld role (e.g. HOD) returns 403
-        res_bad = self.client.post("/api/v1/accounts/switch-role/", {"role": "HOD"})
+        # Attempting to switch to unheld role (e.g. STUDENT) returns 403
+        res_bad = self.client.post("/api/v1/accounts/switch-role/", {"role": "STUDENT"})
         assert res_bad.status_code == 403
 
     def test_revoked_assignment_immediate_access_loss(self):
-        """When an assignment is revoked, HasGranularPermission immediately blocks the user without re-login."""
-        incharge = ClassIncharge.objects.create(
-            college=self.college, department=self.dept_cs, class_section=self.class_sec_a,
-            faculty=self.faculty1, academic_year="2026-2027", is_active=True
+        """When an assignment is revoked, permission immediately blocks the user on next request."""
+        sa = SubjectAssignment.objects.create(
+            college=self.college, department=self.dept_cs, faculty=self.faculty1,
+            subject=self.subject_algo, class_section=self.class_sec_a, academic_year="2026-2027", is_active=True
         )
-        self.faculty1_user.last_active_role = "CLASS_INCHARGE"
-        self.faculty1_user.save()
 
-        # While active, can view class risk radar
+        # While active, faculty1 can view class risk radar
         self.client.force_authenticate(user=self.faculty1_user)
         res = self.client.get(f"/api/v1/faculty/classes/{self.class_sec_a.id}/risk-radar/")
         assert res.status_code == 200
 
         # Now revoke the assignment
-        incharge.is_active = False
-        incharge.save()
-        assert not UserRole.objects.filter(user=self.faculty1_user, role="CLASS_INCHARGE", is_active=True).exists()
+        sa.is_active = False
+        sa.save()
 
         # Immediately blocked on next request
         res_revoked = self.client.get(f"/api/v1/faculty/classes/{self.class_sec_a.id}/risk-radar/")
         assert res_revoked.status_code in [401, 403]
 
     # -------------------------------------------------------------
-    # 3. Faculty Scoping: Own-class vs Taught-class vs Denied
+    # 3. Faculty Scoping: Taught-class vs Denied
     # -------------------------------------------------------------
     def test_faculty_scoping_rules(self):
-        """Class incharge sees all subjects; teacher sees own subject only; unassigned class denied."""
-        # Faculty 1 is incharge of section A and teaches Algo
-        ClassIncharge.objects.create(
-            college=self.college, department=self.dept_cs, class_section=self.class_sec_a,
-            faculty=self.faculty1, academic_year="2026-2027", is_active=True
-        )
+        """Teacher sees assigned subject only; unassigned class denied."""
+        # Faculty 1 teaches Algo in section A
         SubjectAssignment.objects.create(
             college=self.college, department=self.dept_cs, faculty=self.faculty1,
             subject=self.subject_algo, class_section=self.class_sec_a, academic_year="2026-2027", is_active=True
         )
 
-        # Faculty 2 teaches DB in section A and Algo in section B
+        # Faculty 2 teaches DB in section A
         SubjectAssignment.objects.create(
             college=self.college, department=self.dept_cs, faculty=self.faculty2,
             subject=self.subject_db, class_section=self.class_sec_a, academic_year="2026-2027", is_active=True
         )
 
-        # 1. Faculty 1 in CLASS_INCHARGE mode for Section A -> scope is "class"
-        self.faculty1_user.last_active_role = "CLASS_INCHARGE"
-        self.faculty1_user.save()
+        # 1. Faculty 1 on Section A -> sees assigned subject
         self.client.force_authenticate(user=self.faculty1_user)
-        res_a = self.client.get(f"/api/v1/faculty/classes/{self.class_sec_a.id}/risk-radar/")
-        assert res_a.status_code == 200
-        assert res_a.data["scope"] == "class"
+        res_fac1 = self.client.get(f"/api/v1/faculty/classes/{self.class_sec_a.id}/risk-radar/")
+        assert res_fac1.status_code == 200
+        assert res_fac1.data["allowed_subjects"] == [str(self.subject_algo.id)]
 
-        # 2. Faculty 2 (teaches only subject_db in Section A) -> scope is "subject", sees only that subject
+        # 2. Faculty 2 on Section A -> sees assigned subject
         self.client.force_authenticate(user=self.faculty2_user)
         res_fac2 = self.client.get(f"/api/v1/faculty/classes/{self.class_sec_a.id}/risk-radar/")
         assert res_fac2.status_code == 200
-        assert res_fac2.data["scope"] == "subject"
         assert res_fac2.data["allowed_subjects"] == [str(self.subject_db.id)]
 
-        # 3. Faculty 2 on Section B (neither incharge nor teaching in Section B) -> 403 Forbidden
+        # 3. Faculty 2 on Section B (not assigned) -> 403 Forbidden
         res_denied = self.client.get(f"/api/v1/faculty/classes/{self.class_sec_b.id}/risk-radar/")
         assert res_denied.status_code == 403
 
@@ -273,211 +259,3 @@ class TestRolesAndPermissionsSpec:
         # 2. Unlinked ward (student2) returns 404 NOT 403
         res_unlinked = self.client.get(f"/api/v1/parent/wards/{self.student2.id}/attendance/")
         assert res_unlinked.status_code == 404
-
-        # 3. Parent cannot see Risk Radar, counseling notes or camera feeds
-        res_notes = self.client.get(f"/api/v1/mentor/mentees/{self.student1.id}/notes/")
-        assert res_notes.status_code in [403, 404]
-
-    # -------------------------------------------------------------
-    # 6. Mentor Mode: Scoping & Uniqueness & History
-    # -------------------------------------------------------------
-    def test_mentor_mode_scoping_and_uniqueness(self):
-        """Mentor sees only active mentees. Reassigning ends old row and keeps history."""
-        # Initial assignment
-        assign1 = MentorAssignment.objects.create(
-            college=self.college, department=self.dept_cs, mentor=self.faculty1,
-            student=self.student1, academic_year="2026-2027", is_active=True
-        )
-        assert assign1.is_active is True
-
-        # Reassign student 1 to Faculty 2
-        assign2 = MentorAssignment.objects.create(
-            college=self.college, department=self.dept_cs, mentor=self.faculty2,
-            student=self.student1, academic_year="2026-2027", is_active=True
-        )
-
-        # assign1 is automatically deactivated
-        assign1.refresh_from_db()
-        assert assign1.is_active is False
-        assert assign1.ended_on is not None
-
-        # Faculty 1 (former mentor) now sees 0 mentees
-        self.faculty1_user.last_active_role = "MENTOR"
-        self.faculty1_user.save()
-        self.client.force_authenticate(user=self.faculty1_user)
-        res_fac1 = self.client.get("/api/v1/mentor/mentees/?group_by=class")
-        assert res_fac1.status_code == 200
-        assert len(res_fac1.data) == 0
-
-        # Faculty 2 (new mentor) sees student 1
-        self.faculty2_user.last_active_role = "MENTOR"
-        self.faculty2_user.save()
-        self.client.force_authenticate(user=self.faculty2_user)
-        res_fac2 = self.client.get("/api/v1/mentor/mentees/?group_by=class")
-        assert res_fac2.status_code == 200
-        assert len(res_fac2.data) == 1
-        assert res_fac2.data[0]["mentees"][0]["id"] == str(self.student1.id)
-
-    # -------------------------------------------------------------
-    # 7. Absent Student Finder (Section 7 Spec)
-    # -------------------------------------------------------------
-    def test_absent_student_finder_rules(self):
-        """Only absent student of current period; outside window blocked; no consent no match; security blocked; audit logged."""
-        # Create an attendance session happening right now
-        now = timezone.now()
-        session = AttendanceSession.objects.create(
-            college=self.college, subject=self.subject_algo, semester=self.sem_cs,
-            faculty=self.faculty1, date=now.date(),
-            start_time=(now - timedelta(minutes=15)).time(),
-            end_time=(now + timedelta(minutes=45)).time(),
-            session_type="THEORY"
-        )
-        # Mark student 1 as ABSENT
-        StudentAttendance.objects.create(
-            college=self.college, session=session, student=self.student1, status=StudentAttendance.AttendanceStatus.ABSENT
-        )
-        # Add biometric face consent
-        FaceEnrollment.objects.create(
-            college=self.college, student=self.student1,
-            embedding=[0.1] * 128, consent_given=True, consent_by=self.principal_user,
-            consent_at=timezone.now(), is_active=True
-        )
-
-        # 1. Faculty 1 can find student
-        self.client.force_authenticate(user=self.faculty1_user)
-        res_find = self.client.post(f"/api/v1/faculty/periods/{session.id}/absent/{self.student1.id}/find/")
-        assert res_find.status_code == 200
-        assert res_find.data["match_label"] == "possible match, verify manually"
-        assert "camera_zone" in res_find.data
-        assert "trajectory" not in res_find.data  # No route/trajectory leaked
-
-        # Verify audit log was created
-        log = AuditLog.objects.filter(user=self.faculty1_user, action__in=["FIND_ABSENT_STUDENT", "student.find_absent"]).latest("timestamp")
-        assert log.new_values["student_id"] == str(self.student1.id)
-
-        # 2. Student without consent is never matched
-        FaceEnrollment.objects.filter(student=self.student1).update(consent_given=False)
-        res_no_consent = self.client.post(f"/api/v1/faculty/periods/{session.id}/absent/{self.student1.id}/find/")
-        assert res_no_consent.status_code == 400
-        assert "consent" in res_no_consent.data["detail"]
-
-        # 3. SECURITY is strictly blocked
-        self.client.force_authenticate(user=self.security_user)
-        res_sec = self.client.post(f"/api/v1/faculty/periods/{session.id}/absent/{self.student1.id}/find/")
-        assert res_sec.status_code == 403
-
-    # -------------------------------------------------------------
-    # 8. Library Booking: Only LIBRARY_FACULTY decides, overlap blocked, no student access
-    # -------------------------------------------------------------
-    def test_library_booking_rules_and_overlap_rejection(self):
-        """Only LIBRARY_FACULTY approves/rejects; overlap blocked; reject requires reason; students blocked."""
-        # 1. Student has no library endpoints
-        self.client.force_authenticate(user=self.student1_user)
-        res_stu = self.client.post("/api/v1/library/bookings/", {
-            "date": str(date.today() + timedelta(days=2)),
-            "start_time": "10:00:00",
-            "end_time": "12:00:00",
-            "purpose": "Study"
-        })
-        assert res_stu.status_code == 403
-
-        # 2. Faculty 1 creates booking
-        self.client.force_authenticate(user=self.faculty1_user)
-        b_date = date.today() + timedelta(days=2)
-        res_fac = self.client.post("/api/v1/library/bookings/", {
-            "date": str(b_date),
-            "start_time": "10:00:00",
-            "end_time": "12:00:00",
-            "purpose": "CS Algorithm Workshop"
-        })
-        assert res_fac.status_code == 201
-        booking1_id = res_fac.data["id"]
-
-        # Faculty 2 creates booking for same slot (PENDING doesn't block)
-        self.client.force_authenticate(user=self.faculty2_user)
-        res_fac2 = self.client.post("/api/v1/library/bookings/", {
-            "date": str(b_date),
-            "start_time": "11:00:00",
-            "end_time": "13:00:00",
-            "purpose": "DB Workshop"
-        })
-        assert res_fac2.status_code == 201
-        booking2_id = res_fac2.data["id"]
-
-        # 3. Non-LIBRARY_FACULTY cannot approve
-        self.client.force_authenticate(user=self.hod_user)
-        res_bad_appr = self.client.post(f"/api/v1/library/bookings/{booking1_id}/approve/")
-        assert res_bad_appr.status_code == 403
-
-        # 4. LIBRARY_FACULTY approves booking 1
-        self.client.force_authenticate(user=self.lib_user)
-        res_appr1 = self.client.post(f"/api/v1/library/bookings/{booking1_id}/approve/")
-        assert res_appr1.status_code == 200
-
-        # 5. Overlapping approval blocked
-        res_appr2 = self.client.post(f"/api/v1/library/bookings/{booking2_id}/approve/")
-        assert res_appr2.status_code == 400
-        assert any(word in res_appr2.data["detail"].lower() for word in ["taken", "conflict", "overlap"])
-
-        # 6. Rejection requires reason
-        res_rej_no_reason = self.client.post(f"/api/v1/library/bookings/{booking2_id}/reject/", {})
-        assert res_rej_no_reason.status_code == 400
-
-        res_rej_ok = self.client.post(f"/api/v1/library/bookings/{booking2_id}/reject/", {
-            "reject_reason": "Slot already confirmed for CS Workshop"
-        })
-        assert res_rej_ok.status_code == 200
-
-    # -------------------------------------------------------------
-    # 9. Facility Booking: HOD decides, no self-approval, overlap blocked
-    # -------------------------------------------------------------
-    def test_facility_booking_rules_and_no_self_approval(self):
-        """HOD decides for own dept; HOD request decided by Principal; other dept HOD blocked."""
-        hall = Facility.objects.create(
-            college=self.college, name="Main Auditorium", facility_type="AUDITORIUM", capacity=500
-        )
-        b_date = date.today() + timedelta(days=3)
-
-        # 1. Faculty 1 requests facility
-        self.client.force_authenticate(user=self.faculty1_user)
-        res = self.client.post("/api/v1/facilities/bookings/", {
-            "facility": str(hall.id),
-            "booking_date": str(b_date),
-            "start_time": "14:00:00",
-            "end_time": "17:00:00",
-            "purpose": "Coding Competition",
-            "expected_attendees": 150
-        })
-        assert res.status_code == 201
-        booking_id = res.data["id"]
-
-        # 2. HOD of ECE cannot decide CS booking
-        self.client.force_authenticate(user=self.hod_ec_user)
-        res_other_hod = self.client.post(f"/api/v1/facilities/bookings/{booking_id}/approve/")
-        assert res_other_hod.status_code == 403
-
-        # 3. HOD of CS approves
-        self.client.force_authenticate(user=self.hod_user)
-        res_hod_appr = self.client.post(f"/api/v1/facilities/bookings/{booking_id}/approve/")
-        assert res_hod_appr.status_code == 200
-
-        # 4. No self-approval: HOD's own request goes to Principal
-        res_hod_booking = self.client.post("/api/v1/facilities/bookings/", {
-            "facility": str(hall.id),
-            "booking_date": str(b_date + timedelta(days=1)),
-            "start_time": "10:00:00",
-            "end_time": "12:00:00",
-            "purpose": "HOD Staff Meeting",
-            "expected_attendees": 20
-        })
-        assert res_hod_booking.status_code == 201
-        hod_b_id = res_hod_booking.data["id"]
-
-        # HOD attempting to approve their own request returns 403
-        res_self_appr = self.client.post(f"/api/v1/facilities/bookings/{hod_b_id}/approve/")
-        assert res_self_appr.status_code == 403
-
-        # Principal approves HOD request
-        self.client.force_authenticate(user=self.principal_user)
-        res_princ_appr = self.client.post(f"/api/v1/facilities/bookings/{hod_b_id}/approve/")
-        assert res_princ_appr.status_code == 200
