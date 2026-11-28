@@ -3,6 +3,7 @@ from datetime import date, time, timedelta
 from django.utils import timezone
 from django.conf import settings
 from django.contrib.auth.hashers import make_password
+from django.db import transaction
 
 from colleges.models import College
 from accounts.models import User, Role, Permission, UserRole, AuditLog
@@ -202,58 +203,59 @@ class Command(BaseCommand):
         class_sections = {}
         semesters = {}
 
-        for d_code, spec in academic_specs.items():
-            dept = departments[d_code]
-            course, _ = Course.objects.update_or_create(
-                college=apex_college,
-                code=spec["course_code"],
-                defaults={
-                    "department": dept,
-                    "name": spec["course_name"],
-                    "degree_level": spec["degree_level"],
-                    "duration_years": spec["duration_years"],
-                    "total_semesters": spec["total_semesters"],
-                    "status": "ACTIVE",
-                }
-            )
-            courses[d_code] = course
-
-            for cls_info in spec["classes"]:
-                batch, _ = Batch.objects.update_or_create(
+        with transaction.atomic():
+            for d_code, spec in academic_specs.items():
+                dept = departments[d_code]
+                course, _ = Course.objects.update_or_create(
                     college=apex_college,
-                    course=course,
-                    name=cls_info["batch_name"],
+                    code=spec["course_code"],
                     defaults={
-                        "academic_year": "2026-2027",
-                        "start_date": date(2026, 8, 1) if cls_info["sem_num"] == 1 else date(2025, 8, 1),
+                        "department": dept,
+                        "name": spec["course_name"],
+                        "degree_level": spec["degree_level"],
+                        "duration_years": spec["duration_years"],
+                        "total_semesters": spec["total_semesters"],
                         "status": "ACTIVE",
                     }
                 )
+                courses[d_code] = course
 
-                semester, _ = Semester.objects.update_or_create(
-                    college=apex_college,
-                    batch=batch,
-                    semester_number=cls_info["sem_num"],
-                    defaults={
-                        "name": cls_info["sem_name"],
-                        "start_date": date(2026, 8, 1),
-                        "is_current": True,
-                    }
-                )
-                semesters[cls_info["name"]] = semester
+                for cls_info in spec["classes"]:
+                    batch, _ = Batch.objects.update_or_create(
+                        college=apex_college,
+                        course=course,
+                        name=cls_info["batch_name"],
+                        defaults={
+                            "academic_year": "2026-2027",
+                            "start_date": date(2026, 8, 1) if cls_info["sem_num"] == 1 else date(2025, 8, 1),
+                            "status": "ACTIVE",
+                        }
+                    )
 
-                section, _ = ClassSection.objects.update_or_create(
-                    college=apex_college,
-                    course=course,
-                    name=cls_info["name"],
-                    defaults={
-                        "department": dept,
-                        "batch": batch,
-                        "academic_year": "2026-2027",
-                        "is_active": True,
-                    }
-                )
-                class_sections[cls_info["name"]] = (section, semester, batch)
+                    semester, _ = Semester.objects.update_or_create(
+                        college=apex_college,
+                        batch=batch,
+                        semester_number=cls_info["sem_num"],
+                        defaults={
+                            "name": cls_info["sem_name"],
+                            "start_date": date(2026, 8, 1),
+                            "is_current": True,
+                        }
+                    )
+                    semesters[cls_info["name"]] = semester
+
+                    section, _ = ClassSection.objects.update_or_create(
+                        college=apex_college,
+                        course=course,
+                        name=cls_info["name"],
+                        defaults={
+                            "department": dept,
+                            "batch": batch,
+                            "academic_year": "2026-2027",
+                            "is_active": True,
+                        }
+                    )
+                    class_sections[cls_info["name"]] = (section, semester, batch)
 
         # -------------------------------------------------------------
         # 6. Faculty (10 in each department = 30 total)
@@ -298,55 +300,56 @@ class Command(BaseCommand):
         }
 
         department_faculty = {}
-        for d_code, fac_list in faculty_roster.items():
-            dept = departments[d_code]
-            created_faculty = []
-            for email, f_name, l_name, fac_num, designation, is_hod in fac_list:
-                primary_role = "HOD" if is_hod else "FACULTY"
-                fac_user, _ = User.objects.update_or_create(
-                    email=email,
-                    defaults={
-                        "first_name": f_name,
-                        "last_name": l_name,
-                        "role": primary_role,
-                        "status": "ACTIVE",
-                        "college": apex_college,
-                        "last_active_role": primary_role,
-                        "password": hashed_password,
-                    }
-                )
+        with transaction.atomic():
+            for d_code, fac_list in faculty_roster.items():
+                dept = departments[d_code]
+                created_faculty = []
+                for email, f_name, l_name, fac_num, designation, is_hod in fac_list:
+                    primary_role = "HOD" if is_hod else "FACULTY"
+                    fac_user, _ = User.objects.update_or_create(
+                        email=email,
+                        defaults={
+                            "first_name": f_name,
+                            "last_name": l_name,
+                            "role": primary_role,
+                            "status": "ACTIVE",
+                            "college": apex_college,
+                            "last_active_role": primary_role,
+                            "password": hashed_password,
+                        }
+                    )
 
-                UserRole.objects.update_or_create(
-                    user=fac_user,
-                    role=primary_role,
-                    defaults={"college": apex_college, "source": "base", "is_active": True}
-                )
-
-                if is_hod:
                     UserRole.objects.update_or_create(
                         user=fac_user,
-                        role="FACULTY",
+                        role=primary_role,
                         defaults={"college": apex_college, "source": "base", "is_active": True}
                     )
 
-                fac_profile, _ = Faculty.objects.update_or_create(
-                    user=fac_user,
-                    defaults={
-                        "college": apex_college,
-                        "faculty_number": fac_num,
-                        "department": dept,
-                        "designation": designation,
-                        "qualification": "Ph.D." if designation == "PROFESSOR" else "M.Tech / M.A. / M.Sc",
-                        "joining_date": date(2020, 6, 1),
-                        "status": "ACTIVE",
-                    }
-                )
-                if is_hod:
-                    dept.hod = fac_profile
-                    dept.save(update_fields=["hod"])
+                    if is_hod:
+                        UserRole.objects.update_or_create(
+                            user=fac_user,
+                            role="FACULTY",
+                            defaults={"college": apex_college, "source": "base", "is_active": True}
+                        )
 
-                created_faculty.append(fac_profile)
-            department_faculty[d_code] = created_faculty
+                    fac_profile, _ = Faculty.objects.update_or_create(
+                        user=fac_user,
+                        defaults={
+                            "college": apex_college,
+                            "faculty_number": fac_num,
+                            "department": dept,
+                            "designation": designation,
+                            "qualification": "Ph.D." if designation == "PROFESSOR" else "M.Tech / M.A. / M.Sc",
+                            "joining_date": date(2020, 6, 1),
+                            "status": "ACTIVE",
+                        }
+                    )
+                    if is_hod:
+                        dept.hod = fac_profile
+                        dept.save(update_fields=["hod"])
+
+                    created_faculty.append(fac_profile)
+                department_faculty[d_code] = created_faculty
 
         # -------------------------------------------------------------
         # 7. Complete Multi-Subject Curricula (5-6 Subjects per Class)
@@ -399,25 +402,26 @@ class Command(BaseCommand):
         }
 
         dept_subjects = {}
-        for d_code, subs in subject_data.items():
-            dept = departments[d_code]
-            course = courses[d_code]
-            dept_subjects[d_code] = {}
-            for code, name, s_type, credits, sem_num in subs:
-                subj, _ = Subject.objects.update_or_create(
-                    college=apex_college,
-                    course=course,
-                    code=code,
-                    defaults={
-                        "department": dept,
-                        "name": name,
-                        "subject_type": s_type,
-                        "credits": credits,
-                        "semester_number": sem_num,
-                        "status": "ACTIVE",
-                    }
-                )
-                dept_subjects[d_code][code] = subj
+        with transaction.atomic():
+            for d_code, subs in subject_data.items():
+                dept = departments[d_code]
+                course = courses[d_code]
+                dept_subjects[d_code] = {}
+                for code, name, s_type, credits, sem_num in subs:
+                    subj, _ = Subject.objects.update_or_create(
+                        college=apex_college,
+                        course=course,
+                        code=code,
+                        defaults={
+                            "department": dept,
+                            "name": name,
+                            "subject_type": s_type,
+                            "credits": credits,
+                            "semester_number": sem_num,
+                            "status": "ACTIVE",
+                        }
+                    )
+                    dept_subjects[d_code][code] = subj
 
         # -------------------------------------------------------------
         # 8. Subject Assignments for ALL Faculty & Classes
@@ -442,59 +446,60 @@ class Command(BaseCommand):
             (fac_cse[3], dept_subjects["CSE"]["CS305L"], cse_sec_b),  # Rajesh: CS305L (Lab)
         ]
 
-        for f_prof, subj_obj, sec_obj in cse_assignments:
-            SubjectAssignment.objects.update_or_create(
-                college=apex_college, department=departments["CSE"], faculty=f_prof, subject=subj_obj, class_section=sec_obj,
-                defaults={"academic_year": "2026-2027", "is_active": True, "end_date": None}
-            )
+        with transaction.atomic():
+            for f_prof, subj_obj, sec_obj in cse_assignments:
+                SubjectAssignment.objects.update_or_create(
+                    college=apex_college, department=departments["CSE"], faculty=f_prof, subject=subj_obj, class_section=sec_obj,
+                    defaults={"academic_year": "2026-2027", "is_active": True, "end_date": None}
+                )
 
-        # MATH Assignments:
-        math_sec_a, _, _ = class_sections["MATH-A"]
-        math_sec_b, _, _ = class_sections["MATH-B"]
-        fac_math = department_faculty["MATH"]
+            # MATH Assignments:
+            math_sec_a, _, _ = class_sections["MATH-A"]
+            math_sec_b, _, _ = class_sections["MATH-B"]
+            fac_math = department_faculty["MATH"]
 
-        math_assignments = [
-            (fac_math[1], dept_subjects["MATH"]["MA101"], math_sec_a),  # Murthy: MA101
-            (fac_math[2], dept_subjects["MATH"]["MA102"], math_sec_a),  # Sen: MA102
-            (fac_math[3], dept_subjects["MATH"]["MA103"], math_sec_a),  # Chandra: MA103
-            (fac_math[4], dept_subjects["MATH"]["MA104"], math_sec_a),  # Gupta: MA104
-            (fac_math[5], dept_subjects["MATH"]["MA105"], math_sec_a),  # Kumar: MA105
-            (fac_math[6], dept_subjects["MATH"]["MA301"], math_sec_b),  # Swaminathan: MA301
-            (fac_math[7], dept_subjects["MATH"]["MA302"], math_sec_b),  # Bhatt: MA302
-            (fac_math[8], dept_subjects["MATH"]["MA303"], math_sec_b),  # Kulkarni: MA303
-            (fac_math[9], dept_subjects["MATH"]["MA304"], math_sec_b),  # Agarwal: MA304
-            (fac_math[3], dept_subjects["MATH"]["MA305"], math_sec_b),  # Chandra: MA305
-        ]
+            math_assignments = [
+                (fac_math[1], dept_subjects["MATH"]["MA101"], math_sec_a),  # Murthy: MA101
+                (fac_math[2], dept_subjects["MATH"]["MA102"], math_sec_a),  # Sen: MA102
+                (fac_math[3], dept_subjects["MATH"]["MA103"], math_sec_a),  # Chandra: MA103
+                (fac_math[4], dept_subjects["MATH"]["MA104"], math_sec_a),  # Gupta: MA104
+                (fac_math[5], dept_subjects["MATH"]["MA105"], math_sec_a),  # Kumar: MA105
+                (fac_math[6], dept_subjects["MATH"]["MA301"], math_sec_b),  # Swaminathan: MA301
+                (fac_math[7], dept_subjects["MATH"]["MA302"], math_sec_b),  # Bhatt: MA302
+                (fac_math[8], dept_subjects["MATH"]["MA303"], math_sec_b),  # Kulkarni: MA303
+                (fac_math[9], dept_subjects["MATH"]["MA304"], math_sec_b),  # Agarwal: MA304
+                (fac_math[3], dept_subjects["MATH"]["MA305"], math_sec_b),  # Chandra: MA305
+            ]
 
-        for f_prof, subj_obj, sec_obj in math_assignments:
-            SubjectAssignment.objects.update_or_create(
-                college=apex_college, department=departments["MATH"], faculty=f_prof, subject=subj_obj, class_section=sec_obj,
-                defaults={"academic_year": "2026-2027", "is_active": True, "end_date": None}
-            )
+            for f_prof, subj_obj, sec_obj in math_assignments:
+                SubjectAssignment.objects.update_or_create(
+                    college=apex_college, department=departments["MATH"], faculty=f_prof, subject=subj_obj, class_section=sec_obj,
+                    defaults={"academic_year": "2026-2027", "is_active": True, "end_date": None}
+                )
 
-        # ENG Assignments:
-        eng_sec_a, _, _ = class_sections["ENG-A"]
-        eng_sec_b, _, _ = class_sections["ENG-B"]
-        fac_eng = department_faculty["ENG"]
+            # ENG Assignments:
+            eng_sec_a, _, _ = class_sections["ENG-A"]
+            eng_sec_b, _, _ = class_sections["ENG-B"]
+            fac_eng = department_faculty["ENG"]
 
-        eng_assignments = [
-            (fac_eng[1], dept_subjects["ENG"]["EN101"], eng_sec_a),   # Miller: EN101
-            (fac_eng[2], dept_subjects["ENG"]["EN102"], eng_sec_a),   # Roy: EN102
-            (fac_eng[3], dept_subjects["ENG"]["EN103"], eng_sec_a),   # Thomas: EN103
-            (fac_eng[4], dept_subjects["ENG"]["EN104"], eng_sec_a),   # Das: EN104
-            (fac_eng[5], dept_subjects["ENG"]["EN105L"], eng_sec_a),  # Fernandes: EN105L
-            (fac_eng[6], dept_subjects["ENG"]["EN301"], eng_sec_b),   # Krishnan: EN301
-            (fac_eng[7], dept_subjects["ENG"]["EN302"], eng_sec_b),   # Nath: EN302
-            (fac_eng[8], dept_subjects["ENG"]["EN303"], eng_sec_b),   # Jacob: EN303
-            (fac_eng[9], dept_subjects["ENG"]["EN304"], eng_sec_b),   # Saxena: EN304
-            (fac_eng[0], dept_subjects["ENG"]["EN305"], eng_sec_b),   # Mukherjee: EN305
-        ]
+            eng_assignments = [
+                (fac_eng[1], dept_subjects["ENG"]["EN101"], eng_sec_a),   # Miller: EN101
+                (fac_eng[2], dept_subjects["ENG"]["EN102"], eng_sec_a),   # Roy: EN102
+                (fac_eng[3], dept_subjects["ENG"]["EN103"], eng_sec_a),   # Thomas: EN103
+                (fac_eng[4], dept_subjects["ENG"]["EN104"], eng_sec_a),   # Das: EN104
+                (fac_eng[5], dept_subjects["ENG"]["EN105L"], eng_sec_a),  # Fernandes: EN105L
+                (fac_eng[6], dept_subjects["ENG"]["EN301"], eng_sec_b),   # Krishnan: EN301
+                (fac_eng[7], dept_subjects["ENG"]["EN302"], eng_sec_b),   # Nath: EN302
+                (fac_eng[8], dept_subjects["ENG"]["EN303"], eng_sec_b),   # Jacob: EN303
+                (fac_eng[9], dept_subjects["ENG"]["EN304"], eng_sec_b),   # Saxena: EN304
+                (fac_eng[0], dept_subjects["ENG"]["EN305"], eng_sec_b),   # Mukherjee: EN305
+            ]
 
-        for f_prof, subj_obj, sec_obj in eng_assignments:
-            SubjectAssignment.objects.update_or_create(
-                college=apex_college, department=departments["ENG"], faculty=f_prof, subject=subj_obj, class_section=sec_obj,
-                defaults={"academic_year": "2026-2027", "is_active": True, "end_date": None}
-            )
+            for f_prof, subj_obj, sec_obj in eng_assignments:
+                SubjectAssignment.objects.update_or_create(
+                    college=apex_college, department=departments["ENG"], faculty=f_prof, subject=subj_obj, class_section=sec_obj,
+                    defaults={"academic_year": "2026-2027", "is_active": True, "end_date": None}
+                )
 
         # -------------------------------------------------------------
         # 9. Timetable Entries Across Monday - Friday for ALL Faculty
@@ -592,6 +597,7 @@ class Command(BaseCommand):
         ]
 
         # Days Monday (1) to Friday (5)
+        timetable_entries = []
         for day_num in range(1, 6):
             for course_item, sem_item, batch_item, subjects_fac in section_configs:
                 num_subj = len(subjects_fac)
@@ -605,20 +611,24 @@ class Command(BaseCommand):
                     item_idx = (slot_idx + day_offset) % num_subj
                     sub_item, fac_item, room_item = subjects_fac[item_idx]
 
-                    TimetableEntry.objects.update_or_create(
-                        college=apex_college,
-                        batch=batch_item,
-                        day_of_week=day_num,
-                        start_time=st,
-                        defaults={
-                            "course": course_item,
-                            "semester": sem_item,
-                            "subject": sub_item,
-                            "faculty": fac_item,
-                            "end_time": et,
-                            "room": room_item,
-                        }
+                    timetable_entries.append(
+                        TimetableEntry(
+                            college=apex_college,
+                            course=course_item,
+                            batch=batch_item,
+                            semester=sem_item,
+                            subject=sub_item,
+                            faculty=fac_item,
+                            day_of_week=day_num,
+                            start_time=st,
+                            end_time=et,
+                            room=room_item,
+                        )
                     )
+
+        with transaction.atomic():
+            TimetableEntry.objects.filter(college=apex_college).delete()
+            TimetableEntry.objects.bulk_create(timetable_entries, ignore_conflicts=True)
 
         # -------------------------------------------------------------
         # 10. Students (100 per department = 300 total across 6 classes)
@@ -705,43 +715,45 @@ class Command(BaseCommand):
             course = section.course
             created_list = []
 
-            for email, fn, ln, s_num, roll in stu_tuples:
-                stu_user, _ = User.objects.update_or_create(
-                    email=email,
-                    defaults={
-                        "first_name": fn,
-                        "last_name": ln,
-                        "role": "STUDENT",
-                        "status": "ACTIVE",
-                        "college": apex_college,
-                        "last_active_role": "STUDENT",
-                        "password": hashed_password,
-                    }
-                )
-                UserRole.objects.update_or_create(
-                    user=stu_user,
-                    role="STUDENT",
-                    defaults={"college": apex_college, "source": "base", "is_active": True}
-                )
+            emails = [s[0] for s in stu_tuples]
+            existing_users = {u.email: u for u in User.objects.filter(email__in=emails)}
+            existing_students = {s.user.email: s for s in Student.objects.filter(user__email__in=emails).select_related('user')}
 
-                student, _ = Student.objects.update_or_create(
-                    user=stu_user,
-                    defaults={
-                        "college": apex_college,
-                        "student_number": s_num,
-                        "roll_number": roll,
-                        "department": dept,
-                        "course": course,
-                        "batch": batch,
-                        "current_semester": semester,
-                        "admission_date": batch.start_date,
-                        "status": "ACTIVE",
-                    }
-                )
-                if email == "student.rahul@apex.edu":
-                    rahul_student = student
+            with transaction.atomic():
+                for email, fn, ln, s_num, roll in stu_tuples:
+                    if email in existing_users:
+                        stu_user = existing_users[email]
+                    else:
+                        stu_user = User.objects.create(
+                            email=email,
+                            first_name=fn,
+                            last_name=ln,
+                            role="STUDENT",
+                            status="ACTIVE",
+                            college=apex_college,
+                            last_active_role="STUDENT",
+                            password=hashed_password,
+                        )
 
-                created_list.append(student)
+                    if email in existing_students:
+                        student = existing_students[email]
+                    else:
+                        student = Student.objects.create(
+                            user=stu_user,
+                            college=apex_college,
+                            student_number=s_num,
+                            roll_number=roll,
+                            department=dept,
+                            course=course,
+                            batch=batch,
+                            current_semester=semester,
+                            admission_date=batch.start_date,
+                            status="ACTIVE",
+                        )
+                    if email == "student.rahul@apex.edu":
+                        rahul_student = student
+
+                    created_list.append(student)
 
             created_students_by_class[cls_name] = created_list
 
@@ -793,187 +805,215 @@ class Command(BaseCommand):
             d -= timedelta(days=1)
         session_dates.sort()
 
-        # =============================================================
-        # A. CSE-A Attendance Across All 6 Subjects
-        # =============================================================
-        cse_a_students = created_students_by_class["CSE-A"]
-        cse_a_sem = semesters["CSE-A"]
+        existing_sessions = {
+            (s.subject_id, s.semester_id, s.date, s.start_time): s
+            for s in AttendanceSession.objects.filter(college=apex_college)
+        }
 
-        # Subject 1: CS101 (Data Structures) - Rahul is at 15 / 20 = 75.0%
-        cs101_sub = dept_subjects["CSE"]["CS101"]
-        for idx, s_date in enumerate(session_dates, 1):
-            session, _ = AttendanceSession.objects.update_or_create(
-                college=apex_college, subject=cs101_sub, semester=cse_a_sem, faculty=fac_cse[1], date=s_date, start_time=time(9, 0),
-                defaults={"end_time": time(10, 0), "session_type": "REGULAR", "topic_covered": f"Lecture {idx}: Data Structures Fundamentals"}
+        def get_or_make_session(subj, sem, fac, s_date, st, et, s_type, topic):
+            key = (subj.id, sem.id, s_date, st)
+            if key in existing_sessions:
+                sess = existing_sessions[key]
+                if sess.topic_covered != topic:
+                    sess.topic_covered = topic
+                    sess.save(update_fields=["topic_covered"])
+                return sess
+            sess = AttendanceSession.objects.create(
+                college=apex_college, subject=subj, semester=sem, faculty=fac,
+                date=s_date, start_time=st, end_time=et, session_type=s_type,
+                topic_covered=topic
             )
-            for s_idx, stu in enumerate(cse_a_students):
-                if stu == rahul_student:
-                    status_choice = "ABSENT" if idx in [1, 5, 9, 13, 17] else "PRESENT"  # 15/20 = 75.0%
-                elif s_idx in [11, 15, 22, 35]:
-                    status_choice = "ABSENT" if (idx % 3 == 0 or idx % 5 == 0) else "PRESENT"
-                else:
-                    status_choice = "ABSENT" if (idx == 7 and s_idx % 4 == 0) else "PRESENT"
+            existing_sessions[key] = sess
+            return sess
 
-                StudentAttendance.objects.update_or_create(
-                    college=apex_college, session=session, student=stu,
-                    defaults={"status": status_choice, "marked_by": fac_cse[1].user}
+        with transaction.atomic():
+            # =============================================================
+            # A. CSE-A Attendance Across All 6 Subjects
+            # =============================================================
+            cse_a_students = created_students_by_class["CSE-A"]
+            cse_a_sem = semesters["CSE-A"]
+
+            # Subject 1: CS101 (Data Structures) - Rahul is at 15 / 20 = 75.0%
+            cs101_sub = dept_subjects["CSE"]["CS101"]
+            cs101_records = []
+            for idx, s_date in enumerate(session_dates, 1):
+                session = get_or_make_session(
+                    cs101_sub, cse_a_sem, fac_cse[1], s_date, time(9, 0), time(10, 0), "REGULAR",
+                    f"Lecture {idx}: Data Structures Fundamentals"
                 )
-
-        # Today's active session 21 ready to be marked by Priya
-        AttendanceSession.objects.update_or_create(
-            college=apex_college, subject=cs101_sub, semester=cse_a_sem, faculty=fac_cse[1], date=today, start_time=time(9, 0),
-            defaults={"end_time": time(10, 0), "session_type": "REGULAR", "topic_covered": "Lecture 21: Advanced Graph Algorithms"}
-        )
-
-        # Subject 2: CS102 (DBMS with Arun Verma) - 20 sessions; Rahul attends 18/20 = 90.0%
-        cs102_sub = dept_subjects["CSE"]["CS102"]
-        for idx, s_date in enumerate(session_dates, 1):
-            session, _ = AttendanceSession.objects.update_or_create(
-                college=apex_college, subject=cs102_sub, semester=cse_a_sem, faculty=fac_cse[2], date=s_date, start_time=time(10, 15),
-                defaults={"end_time": time(11, 15), "session_type": "REGULAR", "topic_covered": f"Lecture {idx}: Relational Database Models"}
-            )
-            for s_idx, stu in enumerate(cse_a_students):
-                if stu == rahul_student:
-                    status_choice = "ABSENT" if idx in [4, 12] else "PRESENT"  # 18/20 = 90.0%
-                elif s_idx in [11, 20]:
-                    status_choice = "ABSENT" if idx % 3 == 0 else "PRESENT"
-                else:
-                    status_choice = "ABSENT" if (idx == 10 and s_idx % 5 == 0) else "PRESENT"
-
-                StudentAttendance.objects.update_or_create(
-                    college=apex_college, session=session, student=stu,
-                    defaults={"status": status_choice, "marked_by": fac_cse[2].user}
-                )
-
-        # Subject 3: CS103L (Linux Lab with Priya Sharma) - 10 sessions (2 hrs each = 20 hrs); Rahul attends 9/10 = 90.0%
-        cs103l_sub = dept_subjects["CSE"]["CS103L"]
-        for idx, s_date in enumerate(session_dates[::2], 1):  # 10 lab dates
-            session, _ = AttendanceSession.objects.update_or_create(
-                college=apex_college, subject=cs103l_sub, semester=cse_a_sem, faculty=fac_cse[1], date=s_date, start_time=time(14, 0),
-                defaults={"end_time": time(16, 0), "session_type": "LAB", "topic_covered": f"Lab {idx}: Linux Shell Scripting & GDB"}
-            )
-            for s_idx, stu in enumerate(cse_a_students):
-                if stu == rahul_student:
-                    status_choice = "ABSENT" if idx == 5 else "PRESENT"  # 9/10 = 90.0%
-                else:
-                    status_choice = "ABSENT" if (idx == 3 and s_idx % 5 == 0) else "PRESENT"
-
-                StudentAttendance.objects.update_or_create(
-                    college=apex_college, session=session, student=stu,
-                    defaults={"status": status_choice, "marked_by": fac_cse[1].user}
-                )
-
-        # Subject 4: CS104 (Computer Architecture with Rajesh Nair) - 20 sessions; Rahul attends 14/20 = 70.0% (<75% SHORTAGE!)
-        cs104_sub = dept_subjects["CSE"]["CS104"]
-        for idx, s_date in enumerate(session_dates, 1):
-            session, _ = AttendanceSession.objects.update_or_create(
-                college=apex_college, subject=cs104_sub, semester=cse_a_sem, faculty=fac_cse[3], date=s_date, start_time=time(11, 30),
-                defaults={"end_time": time(12, 30), "session_type": "REGULAR", "topic_covered": f"Lecture {idx}: CPU Datapath & Instruction Sets"}
-            )
-            for s_idx, stu in enumerate(cse_a_students):
-                if stu == rahul_student:
-                    status_choice = "ABSENT" if idx in [2, 5, 8, 11, 14, 17] else "PRESENT"  # 14/20 = 70.0%
-                else:
-                    status_choice = "ABSENT" if (idx == 8 and s_idx % 4 == 0) else "PRESENT"
-
-                StudentAttendance.objects.update_or_create(
-                    college=apex_college, session=session, student=stu,
-                    defaults={"status": status_choice, "marked_by": fac_cse[3].user}
-                )
-
-        # Subject 5: CS105 (Discrete Math with Meera Iyer) - 20 sessions; Rahul attends 17/20 = 85.0%
-        cs105_sub = dept_subjects["CSE"]["CS105"]
-        for idx, s_date in enumerate(session_dates, 1):
-            session, _ = AttendanceSession.objects.update_or_create(
-                college=apex_college, subject=cs105_sub, semester=cse_a_sem, faculty=fac_cse[4], date=s_date, start_time=time(13, 30),
-                defaults={"end_time": time(14, 30), "session_type": "REGULAR", "topic_covered": f"Lecture {idx}: Propositional Logic & Set Theory"}
-            )
-            for s_idx, stu in enumerate(cse_a_students):
-                if stu == rahul_student:
-                    status_choice = "ABSENT" if idx in [3, 9, 15] else "PRESENT"  # 17/20 = 85.0%
-                else:
-                    status_choice = "ABSENT" if (idx == 5 and s_idx % 5 == 0) else "PRESENT"
-
-                StudentAttendance.objects.update_or_create(
-                    college=apex_college, session=session, student=stu,
-                    defaults={"status": status_choice, "marked_by": fac_cse[4].user}
-                )
-
-        # Subject 6: CS106 (OOP Java with Vikram Joshi) - 20 sessions; Rahul attends 16/20 = 80.0%
-        cs106_sub = dept_subjects["CSE"]["CS106"]
-        for idx, s_date in enumerate(session_dates, 1):
-            session, _ = AttendanceSession.objects.update_or_create(
-                college=apex_college, subject=cs106_sub, semester=cse_a_sem, faculty=fac_cse[5], date=s_date, start_time=time(14, 30),
-                defaults={"end_time": time(15, 30), "session_type": "REGULAR", "topic_covered": f"Lecture {idx}: Object-Oriented Principles in Java"}
-            )
-            for s_idx, stu in enumerate(cse_a_students):
-                if stu == rahul_student:
-                    status_choice = "ABSENT" if idx in [2, 6, 10, 16] else "PRESENT"  # 16/20 = 80.0%
-                else:
-                    status_choice = "ABSENT" if (idx == 9 and s_idx % 6 == 0) else "PRESENT"
-
-                StudentAttendance.objects.update_or_create(
-                    college=apex_college, session=session, student=stu,
-                    defaults={"status": status_choice, "marked_by": fac_cse[5].user}
-                )
-
-        # =============================================================
-        # B. MATH-A (Sem 1) Attendance Across Multiple Subjects
-        # =============================================================
-        math_a_students = created_students_by_class["MATH-A"]
-        math_a_sem = semesters["MATH-A"]
-        math_subs_to_seed = [
-            ("MA101", fac_math[1], time(9, 0), time(10, 0), "Calculus"),
-            ("MA102", fac_math[2], time(10, 15), time(11, 15), "Classical Algebra"),
-            ("MA103", fac_math[3], time(11, 30), time(12, 30), "Probability & Statistics"),
-        ]
-
-        for s_code, f_prof, st, et, label in math_subs_to_seed:
-            s_obj = dept_subjects["MATH"][s_code]
-            for idx, s_date in enumerate(session_dates[:15], 1):
-                session, _ = AttendanceSession.objects.update_or_create(
-                    college=apex_college, subject=s_obj, semester=math_a_sem, faculty=f_prof, date=s_date, start_time=st,
-                    defaults={"end_time": et, "session_type": "REGULAR", "topic_covered": f"Lecture {idx}: {label}"}
-                )
-                for s_idx, stu in enumerate(math_a_students):
-                    if s_idx in [3, 7, 12, 19, 28, 41]:
-                        status_choice = "ABSENT" if idx in [1, 3, 5, 8, 11, 14] else "PRESENT"
+                for s_idx, stu in enumerate(cse_a_students):
+                    if stu == rahul_student:
+                        status_choice = "ABSENT" if idx in [1, 5, 9, 13, 17] else "PRESENT"  # 15/20 = 75.0%
+                    elif s_idx in [11, 15, 22, 35]:
+                        status_choice = "ABSENT" if (idx % 3 == 0 or idx % 5 == 0) else "PRESENT"
                     else:
-                        status_choice = "ABSENT" if (idx == 4 and s_idx % 5 == 0) else "PRESENT"
+                        status_choice = "ABSENT" if (idx == 7 and s_idx % 4 == 0) else "PRESENT"
 
-                    StudentAttendance.objects.update_or_create(
-                        college=apex_college, session=session, student=stu,
-                        defaults={"status": status_choice, "marked_by": f_prof.user}
+                    cs101_records.append(
+                        StudentAttendance(college=apex_college, session=session, student=stu, status=status_choice, marked_by=fac_cse[1].user)
                     )
+            StudentAttendance.objects.bulk_create(cs101_records, ignore_conflicts=True)
 
-        # =============================================================
-        # C. ENG-A (Sem 1) Attendance Across Multiple Subjects
-        # =============================================================
-        eng_a_students = created_students_by_class["ENG-A"]
-        eng_a_sem = semesters["ENG-A"]
-        eng_subs_to_seed = [
-            ("EN101", fac_eng[1], time(9, 0), time(10, 0), "Communicative English"),
-            ("EN102", fac_eng[2], time(10, 15), time(11, 15), "World Literature"),
-            ("EN103", fac_eng[3], time(11, 30), time(12, 30), "History of English"),
-        ]
+            # Today's active session 21 ready to be marked by Priya
+            get_or_make_session(
+                cs101_sub, cse_a_sem, fac_cse[1], today, time(9, 0), time(10, 0), "REGULAR",
+                "Lecture 21: Advanced Graph Algorithms"
+            )
 
-        for s_code, f_prof, st, et, label in eng_subs_to_seed:
-            s_obj = dept_subjects["ENG"][s_code]
-            for idx, s_date in enumerate(session_dates[:15], 1):
-                session, _ = AttendanceSession.objects.update_or_create(
-                    college=apex_college, subject=s_obj, semester=eng_a_sem, faculty=f_prof, date=s_date, start_time=st,
-                    defaults={"end_time": et, "session_type": "REGULAR", "topic_covered": f"Lecture {idx}: {label}"}
+            # Subject 2: CS102 (DBMS with Arun Verma) - 20 sessions; Rahul attends 18/20 = 90.0%
+            cs102_sub = dept_subjects["CSE"]["CS102"]
+            cs102_records = []
+            for idx, s_date in enumerate(session_dates, 1):
+                session = get_or_make_session(
+                    cs102_sub, cse_a_sem, fac_cse[2], s_date, time(10, 15), time(11, 15), "REGULAR",
+                    f"Lecture {idx}: Relational Database Models"
                 )
-                for s_idx, stu in enumerate(eng_a_students):
-                    if s_idx in [5, 14, 21, 33, 44]:
-                        status_choice = "ABSENT" if idx in [2, 4, 7, 9, 12, 15] else "PRESENT"
+                for s_idx, stu in enumerate(cse_a_students):
+                    if stu == rahul_student:
+                        status_choice = "ABSENT" if idx in [4, 12] else "PRESENT"  # 18/20 = 90.0%
+                    elif s_idx in [11, 20]:
+                        status_choice = "ABSENT" if idx % 3 == 0 else "PRESENT"
                     else:
-                        status_choice = "ABSENT" if (idx == 6 and s_idx % 6 == 0) else "PRESENT"
+                        status_choice = "ABSENT" if (idx == 10 and s_idx % 5 == 0) else "PRESENT"
 
-                    StudentAttendance.objects.update_or_create(
-                        college=apex_college, session=session, student=stu,
-                        defaults={"status": status_choice, "marked_by": f_prof.user}
+                    cs102_records.append(
+                        StudentAttendance(college=apex_college, session=session, student=stu, status=status_choice, marked_by=fac_cse[2].user)
                     )
+            StudentAttendance.objects.bulk_create(cs102_records, ignore_conflicts=True)
+
+            # Subject 3: CS103L (Linux Lab with Priya Sharma) - 10 sessions (2 hrs each = 20 hrs); Rahul attends 9/10 = 90.0%
+            cs103l_sub = dept_subjects["CSE"]["CS103L"]
+            cs103l_records = []
+            for idx, s_date in enumerate(session_dates[::2], 1):  # 10 lab dates
+                session = get_or_make_session(
+                    cs103l_sub, cse_a_sem, fac_cse[1], s_date, time(14, 0), time(16, 0), "LAB",
+                    f"Lab {idx}: Linux Shell Scripting & GDB"
+                )
+                for s_idx, stu in enumerate(cse_a_students):
+                    if stu == rahul_student:
+                        status_choice = "ABSENT" if idx == 5 else "PRESENT"  # 9/10 = 90.0%
+                    else:
+                        status_choice = "ABSENT" if (idx == 3 and s_idx % 5 == 0) else "PRESENT"
+
+                    cs103l_records.append(
+                        StudentAttendance(college=apex_college, session=session, student=stu, status=status_choice, marked_by=fac_cse[1].user)
+                    )
+            StudentAttendance.objects.bulk_create(cs103l_records, ignore_conflicts=True)
+
+            # Subject 4: CS104 (Computer Architecture with Rajesh Nair) - 20 sessions; Rahul attends 14/20 = 70.0% (<75% SHORTAGE!)
+            cs104_sub = dept_subjects["CSE"]["CS104"]
+            cs104_records = []
+            for idx, s_date in enumerate(session_dates, 1):
+                session = get_or_make_session(
+                    cs104_sub, cse_a_sem, fac_cse[3], s_date, time(11, 30), time(12, 30), "REGULAR",
+                    f"Lecture {idx}: CPU Datapath & Instruction Sets"
+                )
+                for s_idx, stu in enumerate(cse_a_students):
+                    if stu == rahul_student:
+                        status_choice = "ABSENT" if idx in [2, 5, 8, 11, 14, 17] else "PRESENT"  # 14/20 = 70.0%
+                    else:
+                        status_choice = "ABSENT" if (idx == 8 and s_idx % 4 == 0) else "PRESENT"
+
+                    cs104_records.append(
+                        StudentAttendance(college=apex_college, session=session, student=stu, status=status_choice, marked_by=fac_cse[3].user)
+                    )
+            StudentAttendance.objects.bulk_create(cs104_records, ignore_conflicts=True)
+
+            # Subject 5: CS105 (Discrete Math with Meera Iyer) - 20 sessions; Rahul attends 17/20 = 85.0%
+            cs105_sub = dept_subjects["CSE"]["CS105"]
+            cs105_records = []
+            for idx, s_date in enumerate(session_dates, 1):
+                session = get_or_make_session(
+                    cs105_sub, cse_a_sem, fac_cse[4], s_date, time(13, 30), time(14, 30), "REGULAR",
+                    f"Lecture {idx}: Propositional Logic & Set Theory"
+                )
+                for s_idx, stu in enumerate(cse_a_students):
+                    if stu == rahul_student:
+                        status_choice = "ABSENT" if idx in [3, 9, 15] else "PRESENT"  # 17/20 = 85.0%
+                    else:
+                        status_choice = "ABSENT" if (idx == 5 and s_idx % 5 == 0) else "PRESENT"
+
+                    cs105_records.append(
+                        StudentAttendance(college=apex_college, session=session, student=stu, status=status_choice, marked_by=fac_cse[4].user)
+                    )
+            StudentAttendance.objects.bulk_create(cs105_records, ignore_conflicts=True)
+
+            # Subject 6: CS106 (OOP Java with Vikram Joshi) - 20 sessions; Rahul attends 16/20 = 80.0%
+            cs106_sub = dept_subjects["CSE"]["CS106"]
+            cs106_records = []
+            for idx, s_date in enumerate(session_dates, 1):
+                session = get_or_make_session(
+                    cs106_sub, cse_a_sem, fac_cse[5], s_date, time(14, 30), time(15, 30), "REGULAR",
+                    f"Lecture {idx}: Object-Oriented Principles in Java"
+                )
+                for s_idx, stu in enumerate(cse_a_students):
+                    if stu == rahul_student:
+                        status_choice = "ABSENT" if idx in [2, 6, 10, 16] else "PRESENT"  # 16/20 = 80.0%
+                    else:
+                        status_choice = "ABSENT" if (idx == 9 and s_idx % 6 == 0) else "PRESENT"
+
+                    cs106_records.append(
+                        StudentAttendance(college=apex_college, session=session, student=stu, status=status_choice, marked_by=fac_cse[5].user)
+                    )
+            StudentAttendance.objects.bulk_create(cs106_records, ignore_conflicts=True)
+
+            # =============================================================
+            # B. MATH-A (Sem 1) Attendance Across Multiple Subjects
+            # =============================================================
+            math_a_students = created_students_by_class["MATH-A"]
+            math_a_sem = semesters["MATH-A"]
+            math_subs_to_seed = [
+                ("MA101", fac_math[1], time(9, 0), time(10, 0), "Calculus"),
+                ("MA102", fac_math[2], time(10, 15), time(11, 15), "Classical Algebra"),
+                ("MA103", fac_math[3], time(11, 30), time(12, 30), "Probability & Statistics"),
+            ]
+
+            math_records = []
+            for s_code, f_prof, st, et, label in math_subs_to_seed:
+                s_obj = dept_subjects["MATH"][s_code]
+                for idx, s_date in enumerate(session_dates[:15], 1):
+                    session = get_or_make_session(
+                        s_obj, math_a_sem, f_prof, s_date, st, et, "REGULAR", f"Lecture {idx}: {label}"
+                    )
+                    for s_idx, stu in enumerate(math_a_students):
+                        if s_idx in [3, 7, 12, 19, 28, 41]:
+                            status_choice = "ABSENT" if idx in [1, 3, 5, 8, 11, 14] else "PRESENT"
+                        else:
+                            status_choice = "ABSENT" if (idx == 4 and s_idx % 5 == 0) else "PRESENT"
+
+                        math_records.append(
+                            StudentAttendance(college=apex_college, session=session, student=stu, status=status_choice, marked_by=f_prof.user)
+                        )
+            StudentAttendance.objects.bulk_create(math_records, ignore_conflicts=True)
+
+            # =============================================================
+            # C. ENG-A (Sem 1) Attendance Across Multiple Subjects
+            # =============================================================
+            eng_a_students = created_students_by_class["ENG-A"]
+            eng_a_sem = semesters["ENG-A"]
+            eng_subs_to_seed = [
+                ("EN101", fac_eng[1], time(9, 0), time(10, 0), "Communicative English"),
+                ("EN102", fac_eng[2], time(10, 15), time(11, 15), "World Literature"),
+                ("EN103", fac_eng[3], time(11, 30), time(12, 30), "History of English"),
+            ]
+
+            eng_records = []
+            for s_code, f_prof, st, et, label in eng_subs_to_seed:
+                s_obj = dept_subjects["ENG"][s_code]
+                for idx, s_date in enumerate(session_dates[:15], 1):
+                    session = get_or_make_session(
+                        s_obj, eng_a_sem, f_prof, s_date, st, et, "REGULAR", f"Lecture {idx}: {label}"
+                    )
+                    for s_idx, stu in enumerate(eng_a_students):
+                        if s_idx in [5, 14, 21, 33, 44]:
+                            status_choice = "ABSENT" if idx in [2, 4, 7, 9, 12, 15] else "PRESENT"
+                        else:
+                            status_choice = "ABSENT" if (idx == 6 and s_idx % 6 == 0) else "PRESENT"
+
+                        eng_records.append(
+                            StudentAttendance(college=apex_college, session=session, student=stu, status=status_choice, marked_by=f_prof.user)
+                        )
+            StudentAttendance.objects.bulk_create(eng_records, ignore_conflicts=True)
 
         # -------------------------------------------------------------
         # 13. Audit Log Baseline Entry

@@ -19,7 +19,7 @@ DEMO_MODE = os.environ.get('DEMO_MODE', str(DEBUG)).lower() in ('true', '1', 'ye
 FUTURE_MODULES_ENABLED = os.environ.get('FUTURE_MODULES_ENABLED', 'False').lower() in ('true', '1', 'yes')
 
 
-ALLOWED_HOSTS = os.environ.get('ALLOWED_HOSTS', 'localhost,127.0.0.1,0.0.0.0').split(',')
+ALLOWED_HOSTS = [h.strip() for h in os.environ.get('ALLOWED_HOSTS', 'localhost,127.0.0.1,0.0.0.0,.vercel.app,*').split(',') if h.strip()]
 
 INSTALLED_APPS = [
     'django.contrib.admin',
@@ -59,6 +59,12 @@ MIDDLEWARE = [
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
 ]
 
+try:
+    import whitenoise
+    MIDDLEWARE.insert(1, 'whitenoise.middleware.WhiteNoiseMiddleware')
+except ImportError:
+    pass
+
 ROOT_URLCONF = 'config.urls'
 
 TEMPLATES = [
@@ -86,14 +92,24 @@ if DATABASE_URL and 'postgres' in DATABASE_URL:
     try:
         import urllib.parse
         url = urllib.parse.urlparse(DATABASE_URL)
+        options = {}
+        if url.query:
+            queries = urllib.parse.parse_qs(url.query)
+            for k, v in queries.items():
+                options[k] = v[0]
+        if 'sslmode' not in options:
+            options['sslmode'] = 'require'
+
         DATABASES = {
             'default': {
                 'ENGINE': 'django.db.backends.postgresql',
                 'NAME': url.path[1:],
-                'USER': url.username,
-                'PASSWORD': url.password,
+                'USER': urllib.parse.unquote(url.username or ''),
+                'PASSWORD': urllib.parse.unquote(url.password or ''),
                 'HOST': url.hostname,
                 'PORT': url.port or 5432,
+                'OPTIONS': options,
+                'CONN_MAX_AGE': int(os.environ.get('DB_CONN_MAX_AGE', '0')),
             }
         }
     except Exception:
@@ -127,18 +143,28 @@ USE_TZ = True
 
 STATIC_URL = '/static/'
 STATIC_ROOT = BASE_DIR / 'staticfiles'
+WHITENOISE_USE_FINDERS = True
 
 MEDIA_URL = '/media/'
 MEDIA_ROOT = BASE_DIR / 'media'
 
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 
-# CORS
+# CORS & CSRF
 CORS_ALLOW_ALL_ORIGINS = DEBUG
 CORS_ALLOWED_ORIGINS = [
     origin.strip() for origin in os.environ.get(
         'CORS_ALLOWED_ORIGINS',
         'http://localhost:3000,http://127.0.0.1:3000'
+    ).split(',') if origin.strip()
+]
+CORS_ALLOWED_ORIGIN_REGEXES = [
+    r"^https://.*\.vercel\.app$",
+]
+CSRF_TRUSTED_ORIGINS = [
+    origin.strip() for origin in os.environ.get(
+        'CSRF_TRUSTED_ORIGINS',
+        'https://*.vercel.app,http://localhost:3000,http://127.0.0.1:3000'
     ).split(',') if origin.strip()
 ]
 CORS_ALLOW_CREDENTIALS = True

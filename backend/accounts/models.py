@@ -145,15 +145,19 @@ class User(AbstractBaseUser, PermissionsMixin, TimeStampedModel):
             db = kwargs.get('using') or getattr(self._state, 'db', None) or 'default'
             # If base role changed, deactivate any other 'base' roles for this user
             UserRole.objects.using(db).filter(user=self, source='base').exclude(role=self.role).update(is_active=False)
-            UserRole.objects.using(db).update_or_create(
-                user=self,
-                role=self.role,
-                source='base',
-                defaults={
-                    'college': self.college,
-                    'is_active': (self.status == 'ACTIVE' and self.is_active),
-                }
-            )
+            role_obj = UserRole.objects.using(db).filter(user=self, role=self.role, source='base').first()
+            if role_obj:
+                role_obj.college = self.college
+                role_obj.is_active = (self.status == 'ACTIVE' and self.is_active)
+                role_obj.save(using=db)
+            else:
+                UserRole.objects.using(db).create(
+                    user=self,
+                    role=self.role,
+                    source='base',
+                    college=self.college,
+                    is_active=(self.status == 'ACTIVE' and self.is_active),
+                )
 
     def get_held_roles(self):
         """Returns list of active role codes currently held by the user."""
