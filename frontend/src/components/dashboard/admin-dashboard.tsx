@@ -24,7 +24,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useAuth } from "@/lib/auth";
-import { apiRequest } from "@/lib/api";
+import { apiRequest, DJANGO_ADMIN_URL } from "@/lib/api";
 
 interface CollegeItem {
   id: string;
@@ -270,7 +270,7 @@ export function AdminDashboard() {
                   <span>+ Add College & Principal</span>
                 </Button>
                 <a
-                  href="http://127.0.0.1:8000/admin/"
+                  href={DJANGO_ADMIN_URL}
                   target="_blank"
                   rel="noreferrer"
                   className="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold flex items-center gap-1.5 shadow-md transition-all"

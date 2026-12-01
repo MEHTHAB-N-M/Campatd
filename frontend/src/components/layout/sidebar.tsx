@@ -25,7 +25,7 @@ import {
   ExternalLink,
 } from "lucide-react";
 import { useAuth, ModuleItem } from "@/lib/auth";
-import { apiRequest } from "@/lib/api";
+import { apiRequest, DJANGO_ADMIN_URL } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 
@@ -162,7 +162,7 @@ export function Sidebar() {
               Direct access to database models and superuser console.
             </p>
             <a
-              href="http://127.0.0.1:8000/admin/"
+              href={DJANGO_ADMIN_URL}
               target="_blank"
               rel="noreferrer"
               className="w-full py-1.5 px-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-semibold flex items-center justify-center gap-1.5 transition-colors shadow-sm"

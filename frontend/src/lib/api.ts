@@ -1,4 +1,8 @@
-const API_BASE_URL = ((import.meta as any).env?.VITE_API_URL) || (import.meta.env.PROD ? "/api/v1" : "http://localhost:8000/api/v1");
+export const API_BASE_URL = ((import.meta as any).env?.VITE_API_URL) || "/api/v1";
+
+export const DJANGO_ADMIN_URL = API_BASE_URL.startsWith("http")
+  ? `${new URL(API_BASE_URL).origin}/admin/`
+  : "/admin/";
 
 export interface ApiResponse<T = any> {
   success: boolean;
